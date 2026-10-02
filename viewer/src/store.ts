@@ -3,6 +3,7 @@
 import { create } from 'zustand';
 import { createJSONStorage, persist, type StateStorage } from 'zustand/middleware';
 import type { PieceConfig, Poly, Sheet } from './types';
+import { decodeLink, type LinkState } from './urlState';
 
 export type Stage = 0 | 1 | 2 | 3 | 4;
 export type SolidShow = 'all' | 'touch' | 'hit';
@@ -23,6 +24,8 @@ interface State {
   solid: { on: boolean; show: SolidShow; xray: boolean };
 
   setData(data: Poly[]): void;
+  /** apply a link: polyhedron, design, step, sheet, view and the piece design */
+  applyLink(link: LinkState): void;
   select(name: string): void;
   setDesign(i: number): void;
   setStage(s: Stage): void;
@@ -59,15 +62,28 @@ export const useStore = create<State>()(
       solid: { on: false, show: 'all', xray: false },
 
       setData: data => {
-        const fromHash = decodeURIComponent(location.hash.slice(1));
-        const name = data.some(p => p.name === fromHash) ? fromHash : data.some(p => p.name === get().name) ? get().name : data[0]?.name;
+        const name = data.some(p => p.name === get().name) ? get().name : data[0]?.name;
         const p = data.find(q => q.name === name);
         set({ data, name, design: p ? defaultDesign(p) : 0 });
+        get().applyLink(decodeLink(location.hash));
+      },
+      applyLink: link => {
+        const p = get().data.find(q => q.name === link.name);
+        if (!p) return;
+        const di = link.design ? p.designs.findIndex(D => D.name === link.design) : -1;
+        const design = di >= 0 ? di : defaultDesign(p);
+        const patch: Partial<State> = { name: p.name, design, hover: -1, pin: -1 };
+        if (link.stage !== undefined) patch.stage = link.stage;
+        if (link.sheet) patch.sheet = { ...get().sheet, ...link.sheet };
+        patch.solid = link.solid ?? { ...get().solid, on: false };
+        const key = `${p.name}.${p.designs[design].name}`;
+        if (link.cfg) patch.configs = { ...get().configs, [key]: link.cfg };
+        else if (link.full) { const { [key]: _, ...rest } = get().configs; patch.configs = rest; }
+        set(patch);
       },
       select: name => {
         const p = get().data.find(q => q.name === name);
         if (!p) return;
-        try { history.replaceState(null, '', '#' + name); } catch { /* sandboxed */ }
         set({ name, design: defaultDesign(p), hover: -1, pin: -1 });
       },
       setDesign: design => set({ design, hover: -1, pin: -1 }),

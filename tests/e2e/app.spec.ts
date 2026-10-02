@@ -118,3 +118,21 @@ test('decorate: windows and a hole placed by clicking the piece', async ({ page 
   await expect(page.locator('#decorateCard')).toContainText('Hole 1');
   await expect(page.locator('#pieceStatus')).toContainText('One piece');
 });
+
+test('the address carries every choice, and opening it restores them', async ({ page, context }) => {
+  await open(page, 'sC-5.1');
+  await page.click('#s4');
+  await page.check('#windowsOn');
+  await page.click('#exact-inside');
+  await expect(page).toHaveURL(/p=sC-5\.1.*step=5.*sheet=200,3,inside.*cfg=/);
+  const url = page.url();
+  // a fresh browser with nothing saved
+  const other = await context.browser()!.newContext({ viewport: { width: 1400, height: 900 } });
+  const fresh = await other.newPage();
+  await fresh.goto(url);
+  await expect(fresh.locator('#polyName')).toHaveText('sC-5.1');
+  await expect(fresh.locator('#s4')).toHaveAttribute('aria-pressed', 'true');
+  await expect(fresh.locator('#windowsOn')).toBeChecked();
+  await expect(fresh.locator('#exact-inside')).toHaveAttribute('aria-pressed', 'true');
+  await other.close();
+});

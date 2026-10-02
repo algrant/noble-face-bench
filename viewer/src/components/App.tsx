@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react';
+import { defaultConfig, fitsConfig } from '../geom/piece';
+import { decodeLink, encodeLink } from '../urlState';
 import { usePoly, useStore } from '../store';
 import { PieceContext, usePieceState } from '../usePiece';
 import type { Poly } from '../types';
@@ -8,7 +10,7 @@ import { MiniView } from './Solid';
 import { StageArea } from './StageArea';
 
 export function App() {
-  const setData = useStore(s => s.setData), select = useStore(s => s.select);
+  const setData = useStore(s => s.setData), applyLink = useStore(s => s.applyLink);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     fetch(`${import.meta.env.BASE_URL}data.json`)
@@ -16,11 +18,13 @@ export function App() {
       .then(setData)
       .catch(() => setError('The polyhedron data did not load. Run `npm run data` to generate viewer/public/data.json, then reload.'));
   }, [setData]);
+  // a pasted or followed link applies its choices
   useEffect(() => {
-    const onHash = () => select(decodeURIComponent(location.hash.slice(1)));
+    const onHash = () => applyLink(decodeLink(location.hash));
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
-  }, [select]);
+  }, [applyLink]);
+  useLinkSync();
   const p = usePoly();
   if (error) return <p className="empty boot">{error}</p>;
   if (!p) return <p className="empty boot">Loading 148 noble polyhedra…</p>;
@@ -59,4 +63,19 @@ function Bench({ p }: { p: Poly }) {
       </div>
     </PieceContext.Provider>
   );
+}
+
+/** Keep the address in step with every choice, so the current design can be linked. */
+function useLinkSync() {
+  const data = useStore(s => s.data), name = useStore(s => s.name), design = useStore(s => s.design), stage = useStore(s => s.stage);
+  const sheet = useStore(s => s.sheet), solid = useStore(s => s.solid), configs = useStore(s => s.configs);
+  useEffect(() => {
+    const p = data.find(q => q.name === name);
+    if (!p) return;
+    const D = p.designs[design] ?? p.designs[0], saved = configs[`${p.name}.${D.name}`];
+    // the piece design goes in only when it differs from the default
+    const cfg = fitsConfig(p, saved) && JSON.stringify(saved) !== JSON.stringify(defaultConfig(p, saved.fill)) ? saved : undefined;
+    const hash = encodeLink({ name, design: D.name, stage, sheet, solid, cfg });
+    if (hash !== location.hash) { try { history.replaceState(null, '', hash); } catch { /* sandboxed */ } }
+  }, [data, name, design, stage, sheet, solid, configs]);
 }
