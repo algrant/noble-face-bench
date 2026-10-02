@@ -8,8 +8,12 @@ export type Ring = Vec2[];
 export type Polygon = Ring[];
 export type MultiPolygon = Polygon[];
 
-/** Whether each piece's material stops at this end of a contact line. */
-export interface End { F: boolean; G: boolean }
+/**
+ * At one end of a contact line: whether each piece's material stops there (F, G),
+ * or carries on along the line only as an edge (Fe, Ge), so a slot can run out
+ * along that edge.
+ */
+export interface End { F: boolean; G: boolean; Fe?: boolean; Ge?: boolean }
 
 export type ContactKind = 'cross' | 'edge' | 'rim';
 

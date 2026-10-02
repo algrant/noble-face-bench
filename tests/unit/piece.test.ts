@@ -160,13 +160,17 @@ describe('exact surface', () => {
   });
 });
 
-test('I-2 with an open centre: the star points become pinches and most of the collision goes', () => {
-  const filled = ctxFor('I-2'), open = { ...filled, cfg: defaultConfig(poly('I-2'), 'open') };
-  open.gaps = gapsFor(open.p, 'open');
+test('I-2 with an open centre: the inner corners become pinches', () => {
+  const filled = ctxFor('I-2');
   expect(filled.gaps.map(crossingKind)).toEqual(Array(5).fill('corner'));
-  expect(open.gaps.map(crossingKind)).toEqual(Array(5).fill('pinch'));
-  const cf = computeCollisions(filled, buildPiece(filled)), co = computeCollisions(open, buildPiece(open));
-  expect(co.clash).toBeLessThan(cf.clash / 3);
+  expect(gapsFor(filled.p, 'open').map(crossingKind)).toEqual(Array(5).fill('pinch'));
+});
+
+test('I-2 filled: halving slots run out along the arm edges, and the stars pass through each other cleanly', () => {
+  const ctx = ctxFor('I-2', { design: 'I' }), piece = buildPiece(ctx), coll = computeCollisions(ctx, piece);
+  expect(crossings(ctx.p).every(i => slotOf(ctx, i))).toBe(true);
+  expect(piece.mp).toHaveLength(1);
+  expect(coll.clash).toBeLessThan(1);
 });
 
 // every gap, reach and symmetry group tried so far leaves the points in several parts:

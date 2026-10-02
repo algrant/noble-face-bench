@@ -287,8 +287,9 @@ export function buildPiece(ctx: Ctx): Piece {
       const edgeCut = keep.length ? differenceRegion(union(edges.cut), keep) : union(edges.cut);
       mp = differenceRegion(mp, edgeCut);
     }
-    // scraps under 1 mm² (where cuts from two edges meet at a corner) fall out on the cutter
-    mp = mp.filter(poly => ringArea(poly[0]) * m * m >= 1);
+    // scraps smaller than a sheet-thickness square (where two cuts meet at a corner,
+    // or a slot shaves an arm tip) fall out on the cutter
+    mp = mp.filter(poly => ringArea(poly[0]) * m * m >= Math.max(1, ctx.sheet.thick ** 2));
     if (!mp.length) throw new Error('nothing left after cutting');
   } catch (err) {
     // never pass off the uncut face as a result: say the cut failed

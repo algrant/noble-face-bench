@@ -97,6 +97,12 @@ def sides_dir(Q2, p, d, s):
     return 1 if winding(p + s * d + nrm, Q2) != 0 else -1
 
 
+def edge_beyond(Q2, p, d, s, s0, s1):
+    """Past this end of [s0, s1] along the line, does the material carry on as an edge (one side only)?"""
+    away = 1 if s == s1 else -1
+    return sides(Q2, p, d, s + away * 1e-3) == 1
+
+
 def overlap(A, B):
     out = []
     for a0, a1 in A:
@@ -226,7 +232,12 @@ def analyse(path):
                     "g": g, "a": fr.to2(a3)[0].tolist(), "b": fr.to2(b3)[0].tolist(),
                     "a3": a3, "b3": b3, "theta": theta, "kind": kind, "fold": fold,
                     # an end is open for a piece when that piece's material stops there
-                    "ends": [{"F": is_end(s, endF), "G": is_end(s, endG)} for s in (s0, s1)],
+                    # An end is open for a piece when its material stops there, or when it
+                    # carries on along the line only as an edge (material on one side):
+                    # a slot can then run out along that edge, shaving a strip off it.
+                    "ends": [{"F": is_end(s, endF), "G": is_end(s, endG),
+                              "Fe": edge_beyond(Q2, pF, dF, s, s0, s1), "Ge": edge_beyond(G2, pG, dG, s, s0, s1)}
+                             for s in (s0, s1)],
                 })
 
     lookup = {}
@@ -282,7 +293,8 @@ def analyse(path):
         # orbit, propagated through H so every copy carries the same cuts. For each
         # line we record its seed line, whether it runs reversed relative to the seed
         # (split u -> 1-u) and whether it is the other piece's half (end flips).
-        ok = lambda c, e: c["ends"][e]["F"] and c["ends"][1 - e]["G"]
+        opens = lambda end, who: end[who] or end[who + "e"]
+        ok = lambda c, e: opens(c["ends"][e], "F") and opens(c["ends"][1 - e], "G")
         slot, seed, srev, conflict, fixed = [None] * len(contacts), [None] * len(contacts), [None] * len(contacts), set(), set()
         for i0, c0 in enumerate(contacts):
             if c0["kind"] != "cross" or seed[i0] is not None:
