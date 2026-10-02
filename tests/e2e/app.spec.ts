@@ -136,3 +136,14 @@ test('the address carries every choice, and opening it restores them', async ({ 
   await expect(fresh.locator('#exact-inside')).toHaveAttribute('aria-pressed', 'true');
   await other.close();
 });
+
+test('check: a one-click fix makes the cube work, and undo puts it back', async ({ page }) => {
+  await open(page, 'C-1');
+  await page.click('#s3');
+  await expect(page.locator('#verdict')).toHaveText('Needs fixes');
+  await page.getByRole('button', { name: 'Finger-joint the edges' }).click();
+  await expect(page.locator('#verdict')).toHaveText('Works: ready to cut');
+  await expect(page.locator('#pieceStatus')).toContainText('Works');
+  await page.click('#undoFix');
+  await expect(page.locator('#verdict')).toHaveText('Needs fixes');
+});

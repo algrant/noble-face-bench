@@ -2,6 +2,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, test } from 'vitest';
 import { computeCollisions, suggestRelief } from '../../viewer/src/geom/collisions';
+import { applyFix, assess } from '../../viewer/src/geom/assess';
 import { inMP } from '../../viewer/src/geom/math';
 import { edgeOverlap, sheetSpan } from '../../viewer/src/geom/edges';
 import { differenceRegion, grow } from '../../viewer/src/geom/clip';
@@ -253,5 +254,40 @@ describe('decoration', () => {
     expect(holeRings(ctx)).toHaveLength(1);
     const cut = (area(buildPiece(plain).mp) - area(buildPiece(ctx).mp)) * m * m;
     expect(cut).toBeCloseTo(Math.PI * 100, -1);
+  });
+});
+
+describe('checks', () => {
+  const check = (ctx: Ctx) => { const piece = buildPiece(ctx); return { piece, a: assess(ctx, piece, computeCollisions(ctx, piece)) }; };
+  const fixed = (ctx: Ctx, kind: Parameters<typeof applyFix>[3]) => {
+    const { piece } = check(ctx), ch = applyFix(ctx, piece, computeCollisions(ctx, piece), kind);
+    return { ...ctx, cfg: ch.cfg ?? ctx.cfg, sheet: { ...ctx.sheet, ...(ch.sheet ?? {}) } };
+  };
+
+  test('the cube needs its edges fixed, and finger joints make it work', () => {
+    const ctx = { ...ctxFor('C-1'), sheet: SHEET200 };
+    const before = check(ctx).a;
+    expect(before.verdict).toBe('fixes');
+    expect(before.issues.find(i => i.id === 'edges')?.fixes?.map(f => f.kind)).toContain('edges-fingers');
+    expect(check(fixed(ctx, 'edges-fingers')).a.verdict).toBe('works');
+  });
+
+  test('I-2 with finger joints works with flexible sheet', () => {
+    const a = check(fixed({ ...ctxFor('I-2', { design: 'I' }), sheet: SHEET200 }, 'edges-fingers')).a;
+    expect(a.verdict).toBe('flexible');
+    expect(a.issues.find(i => i.id === 'assembly')?.severity).toBe('warn');
+  });
+
+  test('too big for the bed: the fix shrinks the model until a piece fits', () => {
+    const ctx = { ...ctxFor('C-1'), sheet: { diam: 800, thick: 3 } };
+    expect(check(ctx).a.issues.find(i => i.id === 'bed')?.severity).toBe('bad');
+    const smaller = fixed(ctx, 'diameter');
+    expect(smaller.sheet.diam).toBeLessThan(800);
+    expect(check(smaller).a.issues.find(i => i.id === 'bed')?.severity).toBe('ok');
+  });
+
+  test('finger tabs and sharp corner tips are not reported as thin', () => {
+    const a = check(fixed({ ...ctxFor('C-1'), sheet: SHEET200 }, 'edges-fingers')).a;
+    expect(a.issues.find(i => i.id === 'thin')).toBeUndefined();
   });
 });

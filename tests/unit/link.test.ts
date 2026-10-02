@@ -10,7 +10,7 @@ describe('links', () => {
   };
 
   test('every choice survives a round trip', () => {
-    const link = { name: 'sC-5.1', design: 'O', stage: 4 as const, sheet: { diam: 250, thick: 4, exact: 'inside' as const }, solid: { on: true, show: 'hit' as const, xray: true }, cfg };
+    const link = { name: 'sC-5.1', design: 'O', stage: 4 as const, sheet: { diam: 250, thick: 4, exact: 'inside' as const, bed: [228.6, 279.4] as [number, number] }, solid: { on: true, show: 'hit' as const, xray: true }, cfg };
     const back = decodeLink(encodeLink(link));
     expect(back).toEqual({ ...link, full: true, cfg: { ...cfg, holes: [{ x: 0.12346, y: -0.2, r: 4 }] } });
   });

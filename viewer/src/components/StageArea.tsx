@@ -68,7 +68,7 @@ function Chips() {
 
 /** Piece checks sit over the canvas so updating them never moves the controls. */
 function StatusPills() {
-  const { piece, coll, stale } = usePiece(), parts = piece.mp.length;
+  const { piece, coll, stale, assessment } = usePiece(), parts = piece.mp.length;
   if (piece.error) return (
     <div className="status" id="pieceStatus" aria-live="polite">
       <span className="bad"><i />Couldn’t cut this piece: {piece.error}. Showing the plain face.</span>
@@ -76,6 +76,7 @@ function StatusPills() {
   );
   return (
     <div className={`status${stale ? ' stale' : ''}`} id="pieceStatus" aria-live="polite">
+      {assessment && <span className={assessment.verdict === 'fixes' ? 'bad' : ''}><i />{assessment.verdict === 'works' ? 'Works' : assessment.verdict === 'flexible' ? 'Works with flexible sheet' : 'Needs fixes'}</span>}
       <span className={parts === 1 ? '' : 'bad'}><i />{parts === 1 ? 'One piece' : `${parts} parts · loose bits shaded`}</span>
       {coll && (
         <>

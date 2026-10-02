@@ -81,7 +81,13 @@ export interface Poly {
 /** Which surface of the sheet lies exactly on the polyhedron's planes. */
 export type ExactSurface = 'inside' | 'middle' | 'outside';
 
-export interface Sheet { diam: number; thick: number; exact?: ExactSurface }
+export interface Sheet {
+  diam: number;
+  thick: number;
+  exact?: ExactSurface;
+  /** laser bed, mm (default 9 × 11 in) */
+  bed?: [number, number];
+}
 
 export type BridgeStyle = 'curve' | 'straight';
 

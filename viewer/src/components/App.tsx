@@ -5,7 +5,7 @@ import { usePoly, useStore } from '../store';
 import { PieceContext, usePieceState } from '../usePiece';
 import type { Poly } from '../types';
 import { Catalogue } from './Catalogue';
-import { DecorateCard, DesignList, Legend, PieceCard, PolyTitle, SelectionCard, SheetCard } from './Inspector';
+import { CheckCard, DecorateCard, DesignList, Legend, PieceCard, PolyTitle, SelectionCard, SheetCard } from './Inspector';
 import { MiniView } from './Solid';
 import { StageArea } from './StageArea';
 
@@ -49,6 +49,7 @@ function Bench({ p }: { p: Poly }) {
         <aside className="side">
           {/* what you are working on first: the name, then the step's own controls */}
           <PolyTitle />
+          {stage >= 3 && <CheckCard />}
           {stage === 3 && <PieceCard />}
           {stage === 4 && <DecorateCard />}
           {stage < 4 && <SelectionCard />}

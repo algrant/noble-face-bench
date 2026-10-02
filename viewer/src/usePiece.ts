@@ -2,6 +2,7 @@
 // view and the inspector. The check is debounced: while it reruns, the last
 // result stays available (marked stale) so nothing on screen jumps.
 import { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import { assess, type Assessment } from './geom/assess';
 import { computeCollisions, type Collisions } from './geom/collisions';
 import { buildPiece, defaultConfig, fitsConfig, gapsFor, type Ctx, type Piece } from './geom/piece';
 import { useStore } from './store';
@@ -13,6 +14,8 @@ export interface PieceState {
   ctx: Ctx;
   piece: Piece;
   coll: Collisions | null;
+  /** the verdict and issues, once the thickness check has run */
+  assessment: Assessment | null;
   stale: boolean;
   configKey: string;
   updateConfig(change: (cfg: PieceConfig) => PieceConfig): void;
@@ -35,9 +38,10 @@ export function usePieceState(p: Poly): PieceState {
   }, [ctx, piece, configKey]);
   // a result for another polyhedron or design is useless; for this one it is a fine placeholder
   const coll = check && check.key === configKey ? check.coll : null;
+  const assessment = useMemo(() => (check && check.key === configKey ? assess(ctx, check.piece, check.coll) : null), [check, configKey, ctx]);
 
   return {
-    ctx, piece, coll, stale: !check || check.piece !== piece, configKey,
+    ctx, piece, coll, assessment, stale: !check || check.piece !== piece, configKey,
     updateConfig: change => setConfig(configKey, change(structuredClone(cfg))),
     setFill: fill => setConfig(configKey, { ...defaultConfig(p, fill), slots: cfg.slots, clear: cfg.clear }),
   };

@@ -13,7 +13,7 @@ export function FaceCanvas({ fitSignal }: { fitSignal: number }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const view = useRef<View | null>(null);
   const C = useColors();
-  const { ctx, piece, coll, stale, updateConfig } = usePiece();
+  const { ctx, piece, coll, stale, updateConfig, assessment } = usePiece();
   const { p, D } = ctx;
   const stage = useStore(s => s.stage), hover = useStore(s => s.hover), pin = useStore(s => s.pin);
   const setHover = useStore(s => s.setHover), setPin = useStore(s => s.setPin);
@@ -73,6 +73,13 @@ export function FaceCanvas({ fitSignal }: { fitSignal: number }) {
         fx.restore();
         }
       }
+      // thin spots: likely to snap
+      const thin = assessment?.issues.find(i => i.id === 'thin')?.marks ?? [];
+      if (thin.length) {
+        fx.save(); fx.fillStyle = C.rim; fx.strokeStyle = C.rim; fx.globalAlpha = 0.55; fx.lineWidth = 2;
+        for (const r of thin) { path(r); fx.fill(); fx.globalAlpha = 1; fx.stroke(); fx.globalAlpha = 0.55; }
+        fx.restore();
+      }
       fx.font = '600 11px "IBM Plex Mono", ui-monospace, monospace'; fx.fillStyle = C.fg; fx.textAlign = 'left'; fx.textBaseline = 'middle';
       p.crossings.forEach((X, k) => { if (!ctx.gaps[k].length) return; const [sx, sy] = S(X); fx.fillText(String(k + 1), sx + 8, sy - 8); });
     } else {
@@ -130,7 +137,7 @@ export function FaceCanvas({ fitSignal }: { fitSignal: number }) {
       const dx = v[0] - cx, dy = v[1] - cy, n = Math.hypot(dx, dy) || 1;
       fx.fillText(String(i + 1), x + dx / n * 14, y - dy / n * 14);
     });
-  }, [C, ctx, piece, coll, stale, stage, hover, pin, p, D]);
+  }, [C, ctx, piece, coll, stale, stage, hover, pin, p, D, assessment]);
 
   useEffect(() => { draw(); }, [draw]);
   useEffect(() => {

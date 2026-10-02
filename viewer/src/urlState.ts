@@ -26,7 +26,7 @@ export function encodeLink(s: LinkState): string {
   if (s.name) q.set('p', s.name);
   if (s.design) q.set('d', s.design);
   if (s.stage) q.set('step', String(s.stage + 1));
-  if (s.sheet) q.set('sheet', [s.sheet.diam, s.sheet.thick, s.sheet.exact ?? 'middle'].join(','));
+  if (s.sheet) q.set('sheet', [s.sheet.diam, s.sheet.thick, s.sheet.exact ?? 'middle', ...(s.sheet.bed ?? [])].join(','));
   if (s.solid?.on) q.set('view', ['solid', s.solid.show, s.solid.xray ? 'xray' : ''].filter(Boolean).join(','));
   if (s.cfg) q.set('cfg', toB64(JSON.stringify(round(s.cfg))));
   return '#' + q.toString().replace(/%2C/g, ',');
@@ -44,8 +44,9 @@ export function decodeLink(hash: string): LinkState {
   if (step >= 1 && step <= 5) out.stage = (step - 1) as Stage;
   const sheet = q.get('sheet')?.split(',');
   if (sheet && sheet.length >= 2) {
-    const [diam, thick, exact] = sheet;
+    const [diam, thick, exact, bw, bh] = sheet;
     out.sheet = { diam: +diam || 200, thick: +thick || 3, exact: exact === 'inside' || exact === 'outside' ? exact : 'middle' };
+    if (+bw > 0 && +bh > 0) out.sheet.bed = [+bw, +bh];
   }
   const view = q.get('view')?.split(',');
   if (view?.[0] === 'solid') out.solid = { on: true, show: (['all', 'touch', 'hit'].includes(view[1]) ? view[1] : 'all') as SolidShow, xray: view.includes('xray') };

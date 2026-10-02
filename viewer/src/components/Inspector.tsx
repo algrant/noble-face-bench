@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { endText, fmt, partnerNote, pieceSymText, repeatNote, slotWidth, verdict } from '../geom/joints';
 import { edgeOverlap, sheetSpan } from '../geom/edges';
 import { crossingKind, edgeOrbit, fingerCount, gapsFor, mmPerUnit, slotOf } from '../geom/piece';
+import { applyFix, DEFAULT_BED, type FixKind, type Verdict } from '../geom/assess';
 import { suggestRelief } from '../geom/collisions';
 import { pieceSVG } from '../geom/svg';
 import { useStore } from '../store';
@@ -80,6 +81,10 @@ export function SheetCard() {
           ))}
         </span>
         <span className="empty">{EXACT_NOTE[sheet.exact ?? 'middle']}</span>
+      </div>
+      <div className="params">
+        <label htmlFor="bedW">Laser bed width, mm<input id="bedW" type="number" min="50" step="10" value={(sheet.bed ?? DEFAULT_BED)[0]} onChange={e => setSheet({ bed: [+e.target.value || DEFAULT_BED[0], (sheet.bed ?? DEFAULT_BED)[1]] })} /></label>
+        <label htmlFor="bedH">Laser bed height, mm<input id="bedH" type="number" min="50" step="10" value={(sheet.bed ?? DEFAULT_BED)[1]} onChange={e => setSheet({ bed: [(sheet.bed ?? DEFAULT_BED)[0], +e.target.value || DEFAULT_BED[1]] })} /></label>
       </div>
       <dl>
         <dt>Piece size</dt><dd>{fmt((Math.max(...xs) - Math.min(...xs)) * m)} × {fmt((Math.max(...ys) - Math.min(...ys)) * m)} mm</dd>
@@ -406,6 +411,62 @@ export function DecorateCard() {
         {holes.length > 1 && <button className="ghost" onClick={() => updateConfig(c => ({ ...c, holes: [] }))}>Remove all holes</button>}
       </div>
       <PieceActions />
+    </section>
+  );
+}
+
+const VERDICT: Record<Verdict, { text: string; tone: 'ok' | 'warn' | 'bad' }> = {
+  works: { text: 'Works: ready to cut', tone: 'ok' },
+  flexible: { text: 'Works with flexible sheet', tone: 'ok' },
+  fixes: { text: 'Needs fixes', tone: 'bad' },
+};
+const RANK: Record<Verdict, number> = { works: 0, flexible: 1, fixes: 2 };
+
+/** Does this design work? Verdict, plain-language issues and one-click fixes (with undo). */
+export function CheckCard() {
+  const { ctx, piece, coll, assessment, configKey } = usePiece();
+  const setConfig = useStore(s => s.setConfig), setSheet = useStore(s => s.setSheet), setDesign = useStore(s => s.setDesign);
+  const configs = useStore(s => s.configs), sheet = useStore(s => s.sheet), design = useStore(s => s.design);
+  const [undo, setUndo] = useState<{ key: string; cfg: (typeof configs)[string] | undefined; sheet: typeof sheet; design: number; before: Verdict; label: string } | null>(null);
+  if (!assessment) return <section className="card" id="checkCard"><h2>Check</h2><p className="empty">Checking…</p></section>;
+  const v = VERDICT[assessment.verdict], worse = undo && undo.key === configKey && RANK[assessment.verdict] > RANK[undo.before];
+  const fix = (kind: FixKind, label: string) => {
+    setUndo({ key: configKey, cfg: configs[configKey], sheet, design, before: assessment.verdict, label });
+    const ch = applyFix(ctx, piece, coll, kind);
+    if (ch.design != null && ch.design >= 0) setDesign(ch.design);
+    if (ch.cfg) setConfig(configKey, ch.cfg);
+    if (ch.sheet) setSheet(ch.sheet);
+  };
+  const revert = () => {
+    if (!undo) return;
+    setDesign(undo.design); setSheet(undo.sheet);
+    const st = useStore.getState();
+    const { [undo.key]: _, ...rest } = st.configs;
+    useStore.setState({ configs: undo.cfg ? { ...rest, [undo.key]: undo.cfg } : rest });
+    setUndo(null);
+  };
+  return (
+    <section className="card" id="checkCard">
+      <h2>Check</h2>
+      <div className={`verdict ${v.tone}`} id="verdict">{v.text}</div>
+      {undo && undo.key === configKey && (
+        <div className="row">
+          <span className="empty">{worse ? `“${undo.label}” made it worse.` : `Applied “${undo.label}”.`}</span>
+          <button className="ghost" id="undoFix" onClick={revert}>Undo</button>
+        </div>
+      )}
+      <ul className="issues">
+        {assessment.issues.map(i => (
+          <li key={i.id} className={`issue ${i.severity}`}>
+            <span className="dot" aria-hidden="true" />
+            <div>
+              <div>{i.title}</div>
+              {i.detail && <div className="empty">{i.detail}</div>}
+              {i.fixes && <div className="row">{i.fixes.map(f => <button key={f.kind} className="ghost" onClick={() => fix(f.kind, f.label)}>{f.label}</button>)}</div>}
+            </div>
+          </li>
+        ))}
+      </ul>
     </section>
   );
 }
