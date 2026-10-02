@@ -11,13 +11,14 @@ const HINTS = [
   'drag to pan · scroll to zoom · grid 10 mm',
   'drag to pan · scroll to zoom · grid 10 mm',
   'hover a line · click to pin · drag to pan · scroll to zoom',
-  'click a red line to edit its slot · drag to pan · scroll to zoom',
-  'click the piece to add a hole · drag to pan · scroll to zoom',
+  'click a pinch, a line or the piece to edit it · drag to pan · scroll to zoom',
+  'click the piece or a hole to edit it · drag to pan · scroll to zoom',
 ];
 
 export function StageArea() {
   const stage = useStore(s => s.stage), setStage = useStore(s => s.setStage);
   const solid = useStore(s => s.solid), setSolid = useStore(s => s.setSolid);
+  const tool = useStore(s => s.tool), setTool = useStore(s => s.setTool);
   const [fitSignal, setFit] = useState(0);
   return (
     <main className="stage">
@@ -42,9 +43,15 @@ export function StageArea() {
             <button className="ghost toggle" id="xray" aria-pressed={solid.xray} onClick={() => setSolid({ xray: !solid.xray })}>X-ray</button>
           </div>
         )}
+        {stage === 4 && !solid.on && (
+          <span className="seg tools" role="group" aria-label="Tool">
+            <button id="tool-select" aria-pressed={tool === 'select'} onClick={() => setTool('select')}>Select</button>
+            <button id="tool-hole" aria-pressed={tool === 'hole'} onClick={() => setTool('hole')}>Add hole</button>
+          </span>
+        )}
         <button className="ghost fit" onClick={() => setFit(n => n + 1)}>Fit</button>
         {stage >= 3 && <StatusPills />}
-        <div className="hint">{solid.on ? 'drag to orbit · scroll to zoom · right-drag to pan' : HINTS[stage]}</div>
+        <div className="hint">{solid.on ? 'drag to orbit · scroll to zoom · right-drag to pan' : stage === 4 && tool === 'hole' ? 'click to place a hole on every copy · drag to pan · scroll to zoom' : HINTS[stage]}</div>
       </div>
     </main>
   );

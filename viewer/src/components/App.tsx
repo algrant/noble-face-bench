@@ -5,7 +5,8 @@ import { usePoly, useStore } from '../store';
 import { PieceContext, usePieceState } from '../usePiece';
 import type { Poly } from '../types';
 import { Catalogue } from './Catalogue';
-import { CheckCard, DecorateCard, DesignList, Legend, PieceCard, PolyTitle, SelectionCard, SheetCard } from './Inspector';
+import { EditorCard } from './Editor';
+import { CheckCard, DesignList, Legend, PolyTitle, SelectionCard, SheetCard } from './Inspector';
 import { MiniView } from './Solid';
 import { StageArea } from './StageArea';
 
@@ -51,23 +52,42 @@ function Bench({ p }: { p: Poly }) {
         <Catalogue />
         <StageArea />
         <aside className="side">
-          {/* what you are working on first: the name, then the step's own controls */}
+          {/* what you are working on first: the name, then the selected object's controls */}
           <PolyTitle />
-          {stage === 3 && <PieceCard />}
-          {stage === 4 && <DecorateCard />}
-          {/* below the step's own controls, so its changing length never moves them; the verdict also shows over the canvas */}
+          {stage >= 3 && <EditorCard />}
+          {/* below the editor, so its changing length never moves the controls; the verdict also shows over the canvas */}
           {stage >= 3 && <CheckCard />}
-          {stage < 4 && <SelectionCard />}
-          <DesignList />
-          <section className="card">
-            <h2>In the polyhedron</h2>
-            <div className="three"><MiniView /></div>
-          </section>
-          <SheetCard />
-          <Legend />
+          {stage === 2 && <SelectionCard />}
+          {stage >= 3 ? (
+            <>
+              <details className="card" id="modelSettings">
+                <summary>Model settings: symmetry, sheet, 3D</summary>
+                <ModelSettings />
+              </details>
+              <details className="card" id="keyCard"><summary>Key</summary><Legend bare /></details>
+            </>
+          ) : (
+            <>
+              <ModelSettings />
+              <Legend />
+            </>
+          )}
         </aside>
       </div>
     </PieceContext.Provider>
+  );
+}
+
+function ModelSettings() {
+  return (
+    <>
+      <DesignList />
+      <section className="card">
+        <h2>In the polyhedron</h2>
+        <div className="three"><MiniView /></div>
+      </section>
+      <SheetCard />
+    </>
   );
 }
 

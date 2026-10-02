@@ -1,13 +1,10 @@
 import { useEffect, useState } from 'react';
 import { endText, fmt, partnerNote, pieceSymText, repeatNote, slotWidth, verdict } from '../geom/joints';
-import { edgeOverlap, sheetSpan } from '../geom/edges';
-import { crossingKind, edgeOrbit, fingerCount, gapsFor, mmPerUnit, needsMortise, slotOf } from '../geom/piece';
+import { crossingKind, gapsFor, mmPerUnit } from '../geom/piece';
 import { applyFix, DEFAULT_BED, type FixKind, type Verdict } from '../geom/assess';
-import { suggestRelief } from '../geom/collisions';
-import { pieceSVG } from '../geom/svg';
 import { useStore } from '../store';
 import { usePiece } from '../usePiece';
-import type { BridgeStyle, EdgeChoice, ExactSurface, FaceFill, MortiseChoice, PieceConfig as PieceConfigT, Sheet } from '../types';
+import type { ExactSurface, FaceFill, PieceConfig as PieceConfigT, Sheet } from '../types';
 
 /** Which polyhedron is open, so it is always visible whatever the list is scrolled to. */
 export function PolyTitle() {
@@ -95,118 +92,14 @@ export function SheetCard() {
   );
 }
 
-export function PieceCard() {
-  const { ctx, coll, updateConfig, setFill } = usePiece(), { p, cfg, gaps } = ctx;
-  const m = mmPerUnit(ctx.sheet);
-  return (
-    <section className="card" id="pieceCard">
-      <h2>Piece</h2>
-      {p.crossings.length > 0 && (
-        <div className="field">
-          <span id="fillLabel">Face</span>
-          <span className="seg" role="group" aria-labelledby="fillLabel">
-            {([['filled', 'Filled'], ['open', 'Open centre']] as [FaceFill, string][]).map(([k, label]) => (
-              <button key={k} id={`fill-${k}`} aria-pressed={(cfg.fill ?? 'filled') === k} onClick={() => setFill(k)}>{label}</button>
-            ))}
-          </span>
-          <span className="empty">{(cfg.fill ?? 'filled') === 'filled'
-            ? 'Everything the outline goes round is material.'
-            : 'Regions the outline goes round twice are left open, such as the middle of a star, where other pieces pass through.'}</span>
-        </div>
-      )}
-      <div>
-        {gaps.every(g => g.length === 0) && <p className="empty">{p.crossings.length ? 'Every place this face crosses itself is surrounded by material, so it needs no bridges.' : 'This face does not cross itself, so it needs no bridges.'}</p>}
-        {p.crossings.map((_, k) => gaps[k].length > 0 && (
-          <div className="bridge" key={k}>
-            <div className="bhead">
-              <b>{crossingKind(gaps[k]) === 'pinch' ? 'Pinch' : 'Inner corner'} {k + 1}</b>
-              <span className="empty">{crossingKind(gaps[k]) === 'pinch' ? 'lobes meet only here: bridge one gap' : 'material on three sides: fill optional'}</span>
-            </div>
-            <label className="chk" htmlFor={`relief-${k}`}>
-              <input type="checkbox" id={`relief-${k}`} checked={(cfg.reliefs?.[k] ?? 0) > 0}
-                onChange={e => {
-                  // switching on starts at the suggested size: enough to clear the crowding measured around the point
-                  const on = e.target.checked, v = on ? Math.max(coll ? suggestRelief(ctx, coll, k) : 0, ctx.sheet.thick) : 0;
-                  updateConfig(c => { const r = [...(c.reliefs ?? [])]; r[k] = v; return { ...c, reliefs: r }; });
-                }} />
-              Relief around the point (lower handle)
-            </label>
-            {gaps[k].map((g, j) => {
-              const reach = cfg.bridges[k][j], lim = coll?.free[k]?.[j];
-              const style = cfg.styles[k]?.[j] ?? 'curve';
-              return (
-                <div key={j} className="gap">
-                  <div className="bhead">
-                    <label htmlFor={`reach-${k}-${j}`}>Gap {j + 1} · {fmt(g.alpha * 180 / Math.PI, 0)}° wide</label>
-                    <span className="seg" role="group" aria-label={`Bridge shape, gap ${j + 1}`}>
-                      {(['curve', 'straight'] as BridgeStyle[]).map(st => (
-                        <button key={st} id={`style-${k}-${j}-${st}`} aria-pressed={style === st} onClick={() => updateConfig(c => { c.styles[k][j] = st; return c; })}>
-                          {st === 'curve' ? 'Curve' : 'Straight'}
-                        </button>
-                      ))}
-                    </span>
-                  </div>
-                  <div className="range2">
-                    {(cfg.reliefs?.[k] ?? 0) > 0 && (
-                      <input type="range" id={`relief-${k}-${j}`} aria-label={`Relief around point ${k + 1}`} min="0" max="1" step="0.005"
-                        value={Math.min(1, (cfg.reliefs?.[k] ?? 0) / (g.maxL * m))}
-                        onChange={e => { const v = Math.max(0.005, +e.target.value) * g.maxL * m; updateConfig(c => { const r = [...(c.reliefs ?? [])]; r[k] = Math.round(v * 10) / 10; return { ...c, reliefs: r }; }); }} />
-                    )}
-                    <input type="range" id={`reach-${k}-${j}`} aria-label={`Bridge reach, gap ${j + 1}`} min="0" max="1" step="0.01" value={reach}
-                      onChange={e => { const v = +e.target.value; updateConfig(c => { c.bridges[k][j] = v; return c; }); }} />
-                  </div>
-                  <output className={`reach${lim != null && reach > lim + 1e-6 ? ' over' : ''}`} id={`reachOut-${k}-${j}`} htmlFor={`reach-${k}-${j}`}>
-                    {(cfg.reliefs?.[k] ?? 0) > 0 ? `relief ${fmt(cfg.reliefs![k], 1)} mm · ` : ''}
-                    {reach > 0 ? `reach ${fmt(reach * g.maxL * m)} mm` : 'no bridge'}
-                    {lim == null ? '' : lim >= 1 ? ' · clear all the way' : ` · clear to ${fmt(lim * g.maxL * m)} mm`}
-                  </output>
-                </div>
-              );
-            })}
-          </div>
-        ))}
-      </div>
-      <EdgeControls />
-      <MortiseControls />
-      <label className="field" htmlFor="clear">Slot clearance, mm
-        <input id="clear" type="number" min="0" step="0.05" value={cfg.clear} onChange={e => { const v = +e.target.value || 0; updateConfig(c => ({ ...c, clear: v })); }} />
-      </label>
-      <PieceActions />
-    </section>
-  );
-}
-
-/** The cut file for the finished piece, including any decoration. */
-function PieceActions() {
-  const { ctx, piece } = usePiece();
-  const [svgOpen, setSvgOpen] = useState(false), [copied, setCopied] = useState('');
-  const copy = () => {
-    navigator.clipboard.writeText(pieceSVG(ctx, piece)).then(() => setCopied('Copied'), () => { setSvgOpen(true); setCopied('Select and copy the text below'); });
-  };
-  return (
-    <>
-      <div className="row">
-        <button className="ghost" id="copySvg" onClick={copy}>Copy SVG</button>
-        <button className="ghost" id="showSvg" onClick={() => setSvgOpen(o => !o)}>{svgOpen ? 'Hide SVG' : 'Show SVG'}</button>
-        <span className="empty" aria-live="polite">{copied}</span>
-      </div>
-      {svgOpen && <textarea id="svgOut" readOnly aria-label="SVG of the piece" value={pieceSVG(ctx, piece)} onFocus={e => e.currentTarget.select()} />}
-    </>
-  );
-}
-
 export function SelectionCard() {
-  const { ctx, updateConfig } = usePiece(), { p, D } = ctx;
-  const stage = useStore(s => s.stage), hover = useStore(s => s.hover), pin = useStore(s => s.pin);
-  // in the Piece step the panel holds slot controls, so it follows clicks, not hover
-  const i = stage === 3 ? pin : pin >= 0 ? pin : hover;
-  const c = i >= 0 ? p.contacts[i] : undefined;
+  const { ctx } = usePiece(), { p, D } = ctx;
+  const hover = useStore(s => s.hover), pin = useStore(s => s.pin);
+  const i = pin >= 0 ? pin : hover, c = i >= 0 ? p.contacts[i] : undefined;
   let body;
-  if (stage < 2) body = <p className="empty">Step to <b>Contacts</b> and hover a line to see how that joint can be cut.</p>;
-  else if (!c) body = <p className="empty">{stage === 3 ? 'Click a red line on the piece to edit its slot.' : 'Hover a coloured line on the face. Click to pin it.'}</p>;
+  if (!c) body = <p className="empty">Hover a coloured line on the face. Click to pin it.</p>;
   else {
     const m = mmPerUnit(ctx.sheet), len = Math.hypot(c.b[0] - c.a[0], c.b[1] - c.a[1]) * m, v = verdict(ctx, i);
-    const s = stage === 3 ? slotOf(ctx, i) : null;
     body = (
       <>
         <dl>
@@ -219,29 +112,6 @@ export function SelectionCard() {
           <dt>End B</dt><dd>{endText(c.ends[1])}</dd>
         </dl>
         <div className={`verdict ${v.tone}`}>{v.text}</div>
-        {s && (s.conflict ? <p className="empty">No consistent slot under this symmetry; this joint is left uncut.</p> : (
-          <div className="slotctl">
-            <div className="bhead">
-              <span>Cut from</span>
-              <span className="seg" role="group" aria-label="Slot start">
-                {[0, 1].map(e => (
-                  <button key={e} id={`end-${e}`} aria-pressed={s.e === e} disabled={!s.free && s.e !== e}
-                    onClick={() => { if (e !== s.e) updateConfig(cf => { const ch = (cf.slots[s.seed] ||= {}); ch.flip = !ch.flip; return cf; }); }}>
-                    End {e ? 'B' : 'A'}
-                  </button>
-                ))}
-              </span>
-            </div>
-            <label htmlFor="split">Split point <output>{fmt((s.e ? 1 - s.u : s.u) * len)} of {fmt(len)} mm cut here</output></label>
-            <input type="range" id="split" min="0.05" max="0.95" step="0.01" value={s.u} disabled={s.fixed}
-              onChange={e => { const u = +e.target.value; updateConfig(cf => { (cf.slots[s.seed] ||= {}).u = D.srev[i] ? 1 - u : u; return cf; }); }} />
-            <p className="empty">
-              {s.fixed ? 'A half-turn swaps the two pieces along this line, so the split has to stay in the middle. ' : ''}
-              {s.free ? '' : 'Only one end lies on this piece’s edge, so the slot must start there. '}
-              Changes apply to every copy of this joint.
-            </p>
-          </div>
-        ))}
         <p className="empty">{partnerNote(ctx, i)} {repeatNote(ctx, i)}</p>
       </>
     );
@@ -269,151 +139,9 @@ const KEY: [string, string][] = [
 ];
 const toStyle = (css: string) => Object.fromEntries(css.split(';').map(d => d.split(':')).map(([k, v]) => [k.replace(/-(\w)/g, (_, ch: string) => ch.toUpperCase()), v]));
 
-export function Legend() {
-  return (
-    <section className="card">
-      <h2>Key</h2>
-      <div className="legend">
-        {KEY.map(([css, text]) => <div key={text}><b style={toStyle(css)} />{text}</div>)}
-      </div>
-    </section>
-  );
-}
-
-const MODES: [EdgeChoice['mode'], string][] = [['overlap', 'Overlap'], ['trim', 'Trim'], ['butt', 'Butt'], ['fingers', 'Fingers']];
-
-/** One row per kind of shared edge: how it is joined. */
-function EdgeControls() {
-  const { ctx, updateConfig } = usePiece(), { p, D, cfg, sheet } = ctx;
-  const setHover = useStore(s => s.setHover);
-  const m = mmPerUnit(sheet), t = sheet.thick / m, [zlo, zhi] = sheetSpan(sheet.exact ?? 'middle', t);
-  // group the shared edges into orbits: an edge, its copies and its partner
-  const orbits = new Map<number, { rep: number; self: boolean; lines: number[]; repLines: number[]; overlap: number; fold: number; len: number }>();
-  p.contacts.forEach((c, i) => {
-    if (c.kind !== 'edge') return;
-    const o = edgeOrbit(D, i), row = orbits.get(o.rep) ?? { rep: o.rep, self: o.self, lines: [], repLines: [], overlap: 0, fold: c.fold ?? 0, len: 0 };
-    row.lines.push(i);
-    if (o.isRep) row.repLines.push(i);
-    row.overlap = Math.max(row.overlap, edgeOverlap(ctx, i, zlo, zhi) * m);
-    row.len = Math.max(row.len, Math.hypot(c.b[0] - c.a[0], c.b[1] - c.a[1]) * m);
-    orbits.set(o.rep, row);
-  });
-  if (!orbits.size) return null;
-  const width = cfg.fingerWidth ?? 3 * sheet.thick;
-  const setChoice = (rep: number, change: Partial<EdgeChoice>) =>
-    updateConfig(c => { const edges = { ...(c.edges ?? {}) }; edges[rep] = { ...(edges[rep] ?? { mode: 'overlap' }), ...change }; return { ...c, edges }; });
-  const lineList = (ls: number[]) => ls.map(i => i + 1).join(', ');
-  return (
-    <div className="edges">
-      <div className="bhead"><b>Edges</b>
-        <label className="inline" htmlFor="fingerWidth">finger width, mm
-          <input id="fingerWidth" type="number" min="1" step="0.5" value={width}
-            onChange={e => { const v = +e.target.value || 3 * sheet.thick; updateConfig(c => ({ ...c, fingerWidth: v })); }} />
-        </label>
-      </div>
-      {[...orbits.values()].map(o => {
-        const ch = cfg.edges?.[o.rep] ?? { mode: 'overlap' as const };
-        const otherLines = o.lines.filter(i => !o.repLines.includes(i));
-        const n = fingerCount(o.len, width, o.self, ch.count);
-        return (
-          <div className="edge" key={o.rep} onMouseEnter={() => setHover(o.lines[0])} onMouseLeave={() => setHover(-1)}>
-            <div className="bhead">
-              <span>Lines {lineList(o.lines)}</span>
-              <span className="empty">fold {fmt(o.fold, 0)}° · overlap {fmt(o.overlap, 1)} mm</span>
-            </div>
-            <span className="seg" role="group" aria-label={`Joint for lines ${lineList(o.lines)}`}>
-              {MODES.map(([k, label]) => (
-                <button key={k} id={`edge-${o.rep}-${k}`} aria-pressed={ch.mode === k} disabled={k === 'butt' && o.self}
-                  title={k === 'butt' && o.self ? 'A half-turn swaps the two pieces along this edge, so neither can run past the other' : undefined}
-                  onClick={() => setChoice(o.rep, { mode: k })}>{label}</button>
-              ))}
-            </span>
-            {(ch.mode === 'butt' || ch.mode === 'fingers') && (
-              <div className="edgeopts">
-                {!o.self && (
-                  <span className="seg" role="group" aria-label={ch.mode === 'butt' ? 'Which lines run past' : 'Which lines own the end fingers'}>
-                    {(['rep', 'partner'] as const).map(r => (
-                      <button key={r} aria-pressed={(ch.runner ?? 'rep') === r} onClick={() => setChoice(o.rep, { runner: r })}>
-                        {ch.mode === 'butt' ? 'runs: ' : 'ends: '}{lineList(r === 'rep' ? o.repLines : otherLines)}
-                      </button>
-                    ))}
-                  </span>
-                )}
-                <span className="seg" role="group" aria-label="Tab shape">
-                  {(['outside', 'inside'] as const).map(sh => (
-                    <button key={sh} aria-pressed={(ch.shape ?? 'outside') === sh} onClick={() => setChoice(o.rep, { shape: sh })}>flush {sh}</button>
-                  ))}
-                </span>
-                {ch.mode === 'fingers' && (
-                  <label className="inline" htmlFor={`count-${o.rep}`}>fingers
-                    <input id={`count-${o.rep}`} type="number" min={o.self ? 2 : 1} step={2} value={n}
-                      onChange={e => setChoice(o.rep, { count: +e.target.value || undefined })} />
-                  </label>
-                )}
-              </div>
-            )}
-            {ch.mode === 'fingers' && <span className="empty">{o.self ? 'Even count: a half-turn swaps the pieces along this edge.' : 'Odd count: the same lines own both end fingers.'}</span>}
-          </div>
-        );
-      })}
-    </div>
-  );
-}
-
-/** Windows: lighten large faces, keeping a frame of the border width around everything. */
-function WindowControls() {
-  const { ctx, updateConfig } = usePiece(), w = ctx.cfg.windows ?? { on: false, border: 3 * ctx.sheet.thick, radius: 3 * ctx.sheet.thick };
-  const set = (change: Partial<typeof w>) => updateConfig(c => ({ ...c, windows: { ...w, ...change } }));
-  return (
-    <div className="edges">
-      <label className="chk" htmlFor="windowsOn">
-        <input type="checkbox" id="windowsOn" checked={w.on} onChange={e => set({ on: e.target.checked })} />
-        <b>Windows</b>{' '}
-        <span className="empty">open up large areas, keeping a frame round the outline and every joint</span>
-      </label>
-      {w.on && (
-        <div className="edgeopts">
-          <label className="inline" htmlFor="windowBorder">frame, mm
-            <input id="windowBorder" type="number" min="1" step="0.5" value={w.border} onChange={e => set({ border: Math.max(1, +e.target.value || 1) })} />
-          </label>
-          <label className="inline" htmlFor="windowRadius">corner radius, mm
-            <input id="windowRadius" type="number" min="0" step="0.5" value={w.radius} onChange={e => set({ radius: Math.max(0, +e.target.value || 0) })} />
-          </label>
-        </div>
-      )}
-    </div>
-  );
-}
-
-/** Decorate: windows and hand-placed holes; every copy of the piece gets them. */
-export function DecorateCard() {
-  const { ctx, updateConfig } = usePiece(), holes = ctx.cfg.holes ?? [], next = ctx.cfg.holeRadius ?? 3 * ctx.sheet.thick;
-  return (
-    <section className="card" id="decorateCard">
-      <h2>Decorate</h2>
-      <WindowControls />
-      <div className="edges">
-        <div className="bhead"><b>Holes</b>
-          <label className="inline" htmlFor="holeRadius">next radius, mm
-            <input id="holeRadius" type="number" min="0.5" step="0.5" value={next} onChange={e => { const v = Math.max(0.5, +e.target.value || 0.5); updateConfig(c => ({ ...c, holeRadius: v })); }} />
-          </label>
-        </div>
-        {holes.length === 0 && <p className="empty">Click anywhere on the piece to place a hole. Every copy gets it.</p>}
-        {holes.map((h, k) => (
-          <div className="edgeopts" key={k}>
-            <span>Hole {k + 1}</span>
-            <label className="inline" htmlFor={`hole-${k}`}>radius, mm
-              <input id={`hole-${k}`} type="number" min="0.5" step="0.5" value={h.r}
-                onChange={e => { const v = Math.max(0.5, +e.target.value || 0.5); updateConfig(c => ({ ...c, holes: (c.holes ?? []).map((q, i) => (i === k ? { ...q, r: v } : q)) })); }} />
-            </label>
-            <button className="ghost" onClick={() => updateConfig(c => ({ ...c, holes: (c.holes ?? []).filter((_, i) => i !== k) }))}>Remove</button>
-          </div>
-        ))}
-        {holes.length > 1 && <button className="ghost" onClick={() => updateConfig(c => ({ ...c, holes: [] }))}>Remove all holes</button>}
-      </div>
-      <PieceActions />
-    </section>
-  );
+export function Legend({ bare = false }: { bare?: boolean }) {
+  const list = <div className="legend">{KEY.map(([css, text]) => <div key={text}><b style={toStyle(css)} />{text}</div>)}</div>;
+  return bare ? list : <section className="card"><h2>Key</h2>{list}</section>;
 }
 
 const VERDICT: Record<Verdict, { text: string; tone: 'ok' | 'warn' | 'bad' }> = {
@@ -499,68 +227,5 @@ export function CheckCard() {
         ))}
       </ul>
     </section>
-  );
-}
-
-/** Crossings with no halving slot: join them with a mortise one piece passes through. */
-function MortiseControls() {
-  const { ctx, updateConfig } = usePiece(), { p, D, cfg, sheet } = ctx;
-  const setHover = useStore(s => s.setHover);
-  const orbits = new Map<number, { rep: number; self: boolean; lines: number[]; repLines: number[] }>();
-  p.contacts.forEach((_, i) => {
-    if (!needsMortise(ctx, i)) return;
-    const o = edgeOrbit(D, i), row = orbits.get(o.rep) ?? { rep: o.rep, self: o.self, lines: [], repLines: [] };
-    row.lines.push(i);
-    if (o.isRep) row.repLines.push(i);
-    orbits.set(o.rep, row);
-  });
-  if (!orbits.size) return null;
-  const list = (ls: number[]) => ls.map(i => i + 1).join(', ');
-  const set = (rep: number, ch: MortiseChoice | null) =>
-    updateConfig(c => { const mortises = { ...(c.mortises ?? {}) }; if (ch) mortises[rep] = { ...mortises[rep], ...ch }; else delete mortises[rep]; return { ...c, mortises }; });
-  const m = mmPerUnit(sheet), allowMm = cfg.mortiseAllowance ?? sheet.thick;
-  return (
-    <div className="edges">
-      <div className="bhead"><b>Crossings without a slot</b>
-        <label className="inline" htmlFor="mortiseAllowance">mortise allowance, mm
-          <input id="mortiseAllowance" type="number" min="0" step="0.5" value={cfg.mortiseAllowance ?? sheet.thick}
-            onChange={e => { const v = Math.max(0, +e.target.value || 0); updateConfig(c => ({ ...c, mortiseAllowance: v })); }} />
-        </label>
-      </div>
-      {[...orbits.values()].map(o => {
-        const ch = cfg.mortises?.[o.rep], others = o.lines.filter(i => !o.repLines.includes(i));
-        return (
-          <div className="edge" key={o.rep} onMouseEnter={() => setHover(o.lines[0])} onMouseLeave={() => setHover(-1)}>
-            <div className="bhead"><span>Lines {list(o.lines)}</span><span className="empty">sealed inside both pieces</span></div>
-            <span className="seg" role="group" aria-label={`Mortise for lines ${list(o.lines)}`}>
-              <button id={`mortise-${o.rep}-off`} aria-pressed={!ch} onClick={() => set(o.rep, null)}>No mortise</button>
-              {o.self
-                ? <button id={`mortise-${o.rep}-on`} aria-pressed={!!ch} onClick={() => set(o.rep, { who: 'rep' })}>Mortise both</button>
-                : (['rep', 'partner'] as const).map(w => (
-                  <button key={w} id={`mortise-${o.rep}-${w}`} aria-pressed={ch?.who === w || (w === 'rep' && !!ch && !ch.who)} onClick={() => set(o.rep, { who: w })}>
-                    hole in {list(w === 'rep' ? o.repLines : others)}
-                  </button>
-                ))}
-            </span>
-            {ch && (() => {
-              // the hole's ends along the seed line, from its end A
-              const seed = D.seed[o.lines[0]] ?? o.lines[0], c = p.contacts[seed], L = Math.hypot(c.b[0] - c.a[0], c.b[1] - c.a[1]);
-              const from = ch.from ?? -allowMm / (L * m), to = ch.to ?? 1 + allowMm / (L * m);
-              return (
-                <>
-                  <div className="range2">
-                    <input type="range" id={`mortise-${o.rep}-from`} aria-label="Hole starts" min="-0.5" max="1.5" step="0.01" value={from}
-                      onChange={e => set(o.rep, { from: Math.min(+e.target.value, to - 0.02) })} />
-                    <input type="range" id={`mortise-${o.rep}-to`} aria-label="Hole ends" min="-0.5" max="1.5" step="0.01" value={to}
-                      onChange={e => set(o.rep, { to: Math.max(+e.target.value, from + 0.02) })} />
-                  </div>
-                  <output className="reach">hole from {fmt(from * L * m)} to {fmt(to * L * m)} mm along a {fmt(L * m)} mm crossing (from end A of line {seed + 1})</output>
-                </>
-              );
-            })()}
-          </div>
-        );
-      })}
-    </div>
   );
 }

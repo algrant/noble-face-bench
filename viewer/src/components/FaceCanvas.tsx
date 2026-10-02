@@ -1,9 +1,9 @@
 // The canonical face, drawn in its own plane on a 10 mm grid. Steps add plane
 // traces, contact lines, and finally the cut piece with its thickness check.
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { kindColor, useColors, type Colors } from '../colors';
 import { filletRing, mmPerUnit, slotOf } from '../geom/piece';
-import { useStore } from '../store';
+import { useStore, type Selection } from '../store';
 import { usePiece } from '../usePiece';
 import type { Vec2 } from '../types';
 
@@ -17,6 +17,10 @@ export function FaceCanvas({ fitSignal }: { fitSignal: number }) {
   const { p, D } = ctx;
   const stage = useStore(s => s.stage), hover = useStore(s => s.hover), pin = useStore(s => s.pin);
   const setHover = useStore(s => s.setHover), setPin = useStore(s => s.setPin);
+  const selObj = useStore(s => s.sel), setSel = useStore(s => s.setSel), tool = useStore(s => s.tool);
+  // in Piece and Decorate, what a click would select: drawn faintly so the target is clear before clicking
+  const [hot, setHot] = useState<Selection>(null);
+  const same = (a: Selection, b: Selection) => JSON.stringify(a) === JSON.stringify(b);
 
   // a new polyhedron or a Fit request recentres the face
   useEffect(() => { view.current = null; }, [p, fitSignal]);
@@ -96,7 +100,7 @@ export function FaceCanvas({ fitSignal }: { fitSignal: number }) {
     }
 
     // contacts, the selected one with its partner and repeats
-    const sel = pin >= 0 ? pin : hover;
+    const sel = stage === 3 ? (selObj?.kind === 'line' ? selObj.i : hot?.kind === 'line' ? hot.i : hover) : pin >= 0 ? pin : hover;
     // joint lines belong to Contacts and Piece; Decorate shows the piece on its own
     if (stage === 2 || stage === 3) {
       fx.lineCap = 'round';
@@ -137,7 +141,29 @@ export function FaceCanvas({ fitSignal }: { fitSignal: number }) {
       const dx = v[0] - cx, dy = v[1] - cy, n = Math.hypot(dx, dy) || 1;
       fx.fillText(String(i + 1), x + dx / n * 14, y - dy / n * 14);
     });
-  }, [C, ctx, piece, coll, stale, stage, hover, pin, p, D, assessment]);
+
+    // the selected object, and the one a click would select
+    if (stage >= 3) {
+      const m = mmPerUnit(ctx.sheet);
+      const mark = (o: Selection, strong: boolean) => {
+        if (!o || o.kind === 'line') return;
+        fx.save(); fx.strokeStyle = C.accent; fx.lineWidth = strong ? 2.5 : 1.5; fx.globalAlpha = strong ? 1 : 0.6;
+        if (o.kind === 'piece') {
+          fx.beginPath();
+          for (const poly of piece.mp) for (const ring of poly) ring.forEach((q, i) => { const [x, y] = S(q); i ? fx.lineTo(x, y) : fx.moveTo(x, y); });
+          fx.lineWidth = strong ? 3 : 2; fx.stroke();
+        } else if (o.kind === 'pinch' && p.crossings[o.k]) {
+          const [sx, sy] = S(p.crossings[o.k]); fx.beginPath(); fx.arc(sx, sy, 10, 0, Math.PI * 2); fx.stroke();
+        } else if (o.kind === 'hole') {
+          const h = ctx.cfg.holes?.[o.h];
+          if (h) { const [sx, sy] = S([h.x, h.y]); fx.beginPath(); fx.arc(sx, sy, h.r / m * V.s + 3, 0, Math.PI * 2); fx.stroke(); }
+        }
+        fx.restore();
+      };
+      if (!same(hot, selObj)) mark(hot, false);
+      mark(selObj, true);
+    }
+  }, [C, ctx, piece, coll, stale, stage, hover, pin, p, D, assessment, selObj, hot]);
 
   useEffect(() => { draw(); }, [draw]);
   useEffect(() => {
@@ -163,6 +189,25 @@ export function FaceCanvas({ fitSignal }: { fitSignal: number }) {
     });
     return best;
   };
+  /** Piece and Decorate: the object under the pointer, nearest kind first. */
+  const pickObj = (mx: number, my: number): Selection => {
+    const V = view.current;
+    if (!V) return null;
+    const x = (mx - V.ox) / V.s, y = (V.oy - my) / V.s, m = mmPerUnit(ctx.sheet);
+    if (stage === 4) {
+      const holes = ctx.cfg.holes ?? [];
+      for (let h = holes.length - 1; h >= 0; h--) if (Math.hypot(holes[h].x - x, holes[h].y - y) * V.s <= holes[h].r / m * V.s + 6) return { kind: 'hole', h };
+    }
+    if (stage === 3) {
+      let best = -1, bd = 12;
+      p.crossings.forEach((X, k) => { if (!ctx.gaps[k].length) return; const d = Math.hypot(X[0] - x, X[1] - y) * V.s; if (d < bd) { bd = d; best = k; } });
+      if (best >= 0) return { kind: 'pinch', k: best };
+      const i = pick(mx, my);
+      if (i >= 0) return { kind: 'line', i };
+    }
+    return inside(piece.mp, x, y) || inside([[p.face]], x, y) ? { kind: 'piece' } : null;
+  };
+  useEffect(() => { setHot(null); }, [stage]);
   useEffect(() => {
     const cv = ref.current;
     if (!cv) return;
@@ -195,8 +240,14 @@ export function FaceCanvas({ fitSignal }: { fitSignal: number }) {
           if (Math.abs(dx) + Math.abs(dy) > 3) d.moved = true;
           if (d.moved) { V.ox = d.ox + dx; V.oy = d.oy + dy; draw(); return; }
         }
-        if (stage < 2 || stage > 3) return;
-        const r = e.currentTarget.getBoundingClientRect(), i = pick(e.clientX - r.left, e.clientY - r.top);
+        if (stage < 2) return;
+        const r = e.currentTarget.getBoundingClientRect();
+        if (stage >= 3) {
+          const o = stage === 4 && tool === 'hole' ? null : pickObj(e.clientX - r.left, e.clientY - r.top);
+          if (!same(o, hot)) setHot(o);
+          return;
+        }
+        const i = pick(e.clientX - r.left, e.clientY - r.top);
         if (i !== hover) setHover(i);
       }}
       onPointerUp={e => {
@@ -204,20 +255,33 @@ export function FaceCanvas({ fitSignal }: { fitSignal: number }) {
         drag.current = null;
         if (wasDrag || stage < 2) return;
         const r = e.currentTarget.getBoundingClientRect();
-        if (stage === 4) {
-          // Decorate: a click places a hole there, on every copy of the piece
+        if (stage === 4 && tool === 'hole') {
+          // Add hole: a click places one there, on every copy of the piece, and selects it
           const V = view.current;
           if (!V) return;
           const x = (e.clientX - r.left - V.ox) / V.s, y = (V.oy - (e.clientY - r.top)) / V.s;
+          setSel({ kind: 'hole', h: ctx.cfg.holes?.length ?? 0 });
           updateConfig(c => ({ ...c, holes: [...(c.holes ?? []), { x, y, r: c.holeRadius ?? 3 * ctx.sheet.thick }] }));
           return;
         }
+        if (stage >= 3) { setSel(pickObj(e.clientX - r.left, e.clientY - r.top)); return; }
         const i = pick(e.clientX - r.left, e.clientY - r.top);
         setPin(i === pin ? -1 : i);
       }}
-      onPointerLeave={() => { if (hover >= 0) setHover(-1); }}
+      onPointerLeave={() => { if (hover >= 0) setHover(-1); setHot(null); }}
+      style={{ cursor: stage === 4 && tool === 'hole' ? 'crosshair' : stage >= 3 && hot ? 'pointer' : undefined }}
     />
   );
+}
+
+/** Even-odd point-in-region test over every ring. */
+function inside(mp: Vec2[][][], x: number, y: number) {
+  let n = 0;
+  for (const poly of mp) for (const r of poly) for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
+    const [xi, yi] = r[i], [xj, yj] = r[j];
+    if ((yi > y) !== (yj > y) && x < xj + (y - yj) * (xi - xj) / (yi - yj)) n++;
+  }
+  return n % 2 === 1;
 }
 
 function fitView(face: Vec2[], w: number, h: number): View {

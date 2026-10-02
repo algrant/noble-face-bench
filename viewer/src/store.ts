@@ -6,6 +6,10 @@ import type { CatalogueEntry, PieceConfig, Poly, Sheet } from './types';
 import { decodeLink, type LinkState } from './urlState';
 
 export type Stage = 0 | 1 | 2 | 3 | 4;
+
+/** What the editor is working on: the whole piece, one pinch, one line (and its joint), or one hole. */
+export type Selection = { kind: 'piece' } | { kind: 'pinch'; k: number } | { kind: 'line'; i: number } | { kind: 'hole'; h: number } | null;
+export type Tool = 'select' | 'hole';
 export type SolidShow = 'all' | 'touch' | 'hit';
 
 export interface Filter { q: string; onlyX: boolean; xmin: string; xmax: string; sortX: boolean; works?: boolean }
@@ -19,6 +23,8 @@ interface State {
   stage: Stage;
   hover: number;
   pin: number;
+  sel: Selection;
+  tool: Tool;
   sheet: Sheet;
   filter: Filter;
   /** keyed by `${polyhedron}.${design name}` */
@@ -36,6 +42,8 @@ interface State {
   setStage(s: Stage): void;
   setHover(i: number): void;
   setPin(i: number): void;
+  setSel(s: Selection): void;
+  setTool(t: Tool): void;
   setSheet(s: Partial<Sheet>): void;
   setFilter(f: Partial<Filter>): void;
   setConfig(key: string, cfg: PieceConfig): void;
@@ -65,6 +73,8 @@ export const useStore = create<State>()(
       stage: 0,
       hover: -1,
       pin: -1,
+      sel: null,
+      tool: 'select',
       sheet: { diam: 200, thick: 3, exact: 'middle' },
       filter: { q: '', onlyX: false, xmin: '', xmax: '', sortX: false },
       configs: {},
@@ -81,7 +91,7 @@ export const useStore = create<State>()(
         if (!p) return;
         const di = link.design ? p.designs.findIndex(D => D.name === link.design) : -1;
         const design = di >= 0 ? di : defaultDesign(p);
-        const patch: Partial<State> = { name: p.name, design, hover: -1, pin: -1 };
+        const patch: Partial<State> = { name: p.name, design, hover: -1, pin: -1, sel: null };
         if (link.stage !== undefined) patch.stage = link.stage;
         if (link.sheet) patch.sheet = { ...get().sheet, ...link.sheet };
         patch.solid = link.solid ?? { ...get().solid, on: false };
@@ -107,13 +117,15 @@ export const useStore = create<State>()(
       select: name => {
         const p = get().data.find(q => q.name === name);
         if (!p) return;
-        set({ name, design: defaultDesign(p), hover: -1, pin: -1 });
+        set({ name, design: defaultDesign(p), hover: -1, pin: -1, sel: null });
         get().useSolved(name);
       },
-      setDesign: design => set({ design, hover: -1, pin: -1 }),
-      setStage: stage => set({ stage }),
+      setDesign: design => set({ design, hover: -1, pin: -1, sel: null }),
+      setStage: stage => set({ stage, sel: null, tool: 'select' }),
       setHover: hover => set({ hover }),
       setPin: pin => set({ pin }),
+      setSel: sel => set({ sel }),
+      setTool: tool => set({ tool }),
       setSheet: s => set({ sheet: { ...get().sheet, ...s } }),
       setFilter: f => set({ filter: { ...get().filter, ...f } }),
       setConfig: (key, cfg) => set({ configs: { ...get().configs, [key]: cfg } }),
