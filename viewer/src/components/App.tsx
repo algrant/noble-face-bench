@@ -3,7 +3,7 @@ import { usePoly, useStore } from '../store';
 import { PieceContext, usePieceState } from '../usePiece';
 import type { Poly } from '../types';
 import { Catalogue } from './Catalogue';
-import { DesignList, Legend, PieceCard, SelectionCard, SheetCard } from './Inspector';
+import { DesignList, Legend, PieceCard, PolyTitle, SelectionCard, SheetCard } from './Inspector';
 import { MiniView } from './Solid';
 import { StageArea } from './StageArea';
 
@@ -43,14 +43,16 @@ function Bench({ p }: { p: Poly }) {
         <Catalogue />
         <StageArea />
         <aside className="side">
+          {/* what you are working on first: the name, then the step's own controls */}
+          <PolyTitle />
+          {stage === 3 && <PieceCard />}
+          <SelectionCard />
           <DesignList />
           <section className="card">
             <h2>In the polyhedron</h2>
             <div className="three"><MiniView /></div>
           </section>
           <SheetCard />
-          {stage === 3 && <PieceCard />}
-          <SelectionCard />
           <Legend />
         </aside>
       </div>

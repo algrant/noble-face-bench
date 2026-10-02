@@ -2,15 +2,18 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, test } from 'vitest';
 import { computeCollisions } from '../../viewer/src/geom/collisions';
-import { buildPiece, defaultConfig, gapsFor, slotOf, type Ctx } from '../../viewer/src/geom/piece';
+import { inMP } from '../../viewer/src/geom/math';
+import { edgeOverlap, sheetSpan } from '../../viewer/src/geom/edges';
+import { buildPiece, crossingKind, defaultConfig, gapsAt, gapsFor, mmPerUnit, slotOf, slotRing, type Ctx } from '../../viewer/src/geom/piece';
 import { pieceSVG } from '../../viewer/src/geom/svg';
 import { defaultDesign } from '../../viewer/src/store';
-import type { BridgeStyle, PieceConfig, Poly } from '../../viewer/src/types';
+import type { BridgeStyle, ExactSurface, PieceConfig, Poly } from '../../viewer/src/types';
 
 const data: Poly[] = JSON.parse(readFileSync(new URL('../../viewer/public/data.json', import.meta.url), 'utf8'));
 const poly = (name: string) => data.find(p => p.name === name)!;
 const crossings = (p: Poly) => p.contacts.flatMap((c, i) => (c.kind === 'cross' ? [i] : []));
 const SHEET = { diam: 300, thick: 3 };
+const SHEET200 = { diam: 200, thick: 3 };
 
 function ctxFor(name: string, opts: { design?: string; reach?: number[][]; style?: BridgeStyle; edit?: (c: PieceConfig) => void } = {}): Ctx {
   const p = poly(name);
@@ -76,4 +79,83 @@ test('sC-6.1 overlap along its sharp edges is reported as sharp, not as a collis
   const ctx = ctxFor('sC-6.1', { reach: [[0, 0.35]] }), coll = computeCollisions(ctx, buildPiece(ctx));
   expect(coll.sharp).toBeGreaterThan(20);
   expect(coll.clash).toBeLessThan(1);
+});
+
+describe.each(['sC-5.1', 'sC-6.1', 'ID-3', 'tI-2.1'])('%s cut outline', name => {
+  const ctx = ctxFor(name), piece = buildPiece(ctx), m = mmPerUnit(SHEET), t = SHEET.thick / m;
+
+  test('every slot opens cleanly onto the outline', () => {
+    // walk outwards from each slot's mouth along both of its sides (just inside them):
+    // any material there is a lip the other piece would catch on
+    for (const i of crossings(ctx.p)) {
+      const r = slotRing(ctx, i, t, ctx.cfg.clear / m, piece.mp);
+      if (!r) continue;
+      for (const [mouth, inner, across] of [[r[0], r[1], r[3]], [r[3], r[2], r[0]]]) {
+        const L = Math.hypot(mouth[0] - inner[0], mouth[1] - inner[1]), W = Math.hypot(across[0] - mouth[0], across[1] - mouth[1]);
+        const out = [(mouth[0] - inner[0]) / L, (mouth[1] - inner[1]) / L], into = [(across[0] - mouth[0]) / W, (across[1] - mouth[1]) / W];
+        for (let k = 0; k <= 20; k++) {
+          const sDist = (k / 20) * 2 * W, q: [number, number] = [mouth[0] + out[0] * sDist + into[0] * 0.05 * W, mouth[1] + out[1] * sDist + into[1] * 0.05 * W];
+          expect(inMP(q, piece.mp), `line ${i + 1}: material ${(sDist * m).toFixed(1)} mm past the mouth`).toBe(false);
+        }
+      }
+    }
+  });
+
+  test('has no spikes', () => {
+    for (const poly of piece.mp) for (const ring of poly) {
+      const pts = ring.slice(0, -1);
+      pts.forEach((b, i) => {
+        const a = pts[(i + pts.length - 1) % pts.length], c = pts[(i + 1) % pts.length];
+        const u = [a[0] - b[0], a[1] - b[1]], v = [c[0] - b[0], c[1] - b[1]], lu = Math.hypot(u[0], u[1]), lv = Math.hypot(v[0], v[1]);
+        if (lu * m < 0.3 || lv * m < 0.3) return;
+        const angle = Math.acos(Math.max(-1, Math.min(1, (u[0] * v[0] + u[1] * v[1]) / (lu * lv)))) * 180 / Math.PI;
+        expect(angle, `corner at ${(b[0] * m).toFixed(1)}, ${(b[1] * m).toFixed(1)} mm`).toBeGreaterThan(5);
+      });
+    }
+  });
+});
+
+test('every polyhedron cuts without a geometry error', () => {
+  // the cut used to fail silently on some shapes and fall back to the plain face
+  for (const p of data) {
+    const D = p.designs[defaultDesign(p)], ctx: Ctx = { p, D, cfg: defaultConfig(p), gaps: gapsFor(p), sheet: SHEET };
+    expect(buildPiece(ctx).error, p.name).toBeUndefined();
+  }
+}, 120_000);
+
+test('a self-crossing point has at most two gaps, and sD-8.1 pinch 2 has two', () => {
+  for (const p of data) for (const X of p.crossings) expect(gapsAt(p.face, X).length, p.name).toBeLessThanOrEqual(2);
+  const p = poly('sD-8.1');
+  expect(crossingKind(gapsAt(p.face, p.crossings[1]))).toBe('pinch');
+});
+
+describe('exact surface', () => {
+  // worst overlap beside a shared edge, mm, on a 200 mm model with 3 mm sheet
+  const worst = (name: string, exact: ExactSurface) => {
+    const p = poly(name), D = p.designs[defaultDesign(p)], ctx: Ctx = { p, D, cfg: defaultConfig(p), gaps: gapsFor(p), sheet: { ...SHEET200, exact } };
+    const [zlo, zhi] = sheetSpan(exact, 3 / 100);
+    return Math.max(0, ...p.contacts.map((c, i) => (c.kind === 'edge' ? edgeOverlap(ctx, i, zlo, zhi) * 100 : 0)));
+  };
+  test('convex-edged shapes meet without overlap when the inside face is exact', () => {
+    for (const name of ['I-2', 'C-1']) expect(worst(name, 'inside'), name).toBeLessThan(0.01);
+  });
+  test('matches the independent cross-section measurement for sC-5.1', () => {
+    expect(worst('sC-5.1', 'middle')).toBeCloseTo(1.47, 1);
+    expect(worst('sC-5.1', 'inside')).toBeCloseTo(2.07, 1);
+    expect(worst('sC-5.1', 'outside')).toBeCloseTo(2.93, 1);
+  });
+  test('slots still open cleanly with the sheet off-centre', () => {
+    for (const exact of ['inside', 'outside'] as ExactSurface[]) {
+      const p = poly('sC-5.1'), D = p.designs[0], ctx: Ctx = { p, D, cfg: defaultConfig(p), gaps: gapsFor(p), sheet: { ...SHEET, exact } };
+      const piece = buildPiece(ctx);
+      expect(piece.mp, exact).toHaveLength(1);
+      const m = mmPerUnit(SHEET), t = 3 / m;
+      for (const i of crossings(p)) {
+        const r = slotRing(ctx, i, t, ctx.cfg.clear / m, piece.mp)!;
+        const out = [r[0][0] - r[1][0], r[0][1] - r[1][1]], L = Math.hypot(out[0], out[1]);
+        const q: [number, number] = [(r[0][0] + r[3][0]) / 2 + out[0] / L * t, (r[0][1] + r[3][1]) / 2 + out[1] / L * t];
+        expect(inMP(q, piece.mp), `${exact} line ${i + 1}`).toBe(false);
+      }
+    }
+  });
 });

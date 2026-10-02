@@ -1,10 +1,32 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { endText, fmt, partnerNote, pieceSymText, repeatNote, slotWidth, verdict } from '../geom/joints';
-import { mmPerUnit, slotOf } from '../geom/piece';
+import { crossingKind, gapsFor, mmPerUnit, slotOf } from '../geom/piece';
 import { pieceSVG } from '../geom/svg';
 import { useStore } from '../store';
 import { usePiece } from '../usePiece';
-import type { BridgeStyle } from '../types';
+import type { BridgeStyle, ExactSurface } from '../types';
+
+/** Which polyhedron is open, so it is always visible whatever the list is scrolled to. */
+export function PolyTitle() {
+  const { ctx } = usePiece(), { p, D } = ctx;
+  useEffect(() => { document.title = `${p.name} · Noble Face Bench`; }, [p.name]);
+  return (
+    <section className="card polytitle" aria-live="polite">
+      <h2>Polyhedron</h2>
+      <div className="pname" id="polyName">{p.name}</div>
+      <div className="pmeta">
+        {p.nfaces} {p.sides}-sided pieces · {p.group} symmetry · {p.dof} degree{p.dof === 1 ? '' : 's'} of freedom
+        {pinchText(p)}
+        {D.name !== p.group ? ` · designing under ${D.name}` : ''}
+      </div>
+    </section>
+  );
+}
+
+function pinchText(p: Parameters<typeof gapsFor>[0]): string {
+  const kinds = gapsFor(p).map(crossingKind), n = kinds.filter(k => k === 'pinch').length, c = kinds.filter(k => k === 'corner').length;
+  return (n ? ` · ${n} pinch${n > 1 ? 'es' : ''}` : '') + (c ? ` · ${c} inner corner${c > 1 ? 's' : ''}` : '');
+}
 
 export function DesignList() {
   const { ctx } = usePiece(), { p } = ctx;
@@ -31,6 +53,12 @@ export function DesignList() {
   );
 }
 
+const EXACT_NOTE: Record<ExactSurface, string> = {
+  inside: 'The sheet’s inner face lies on the polyhedron and its thickness builds outward. Corners are exact on the inside; convex edges meet without overlapping.',
+  middle: 'The sheet is centred on the polyhedron, half its thickness each side.',
+  outside: 'The sheet’s outer face lies on the polyhedron and its thickness builds inward. What you see from outside is exact.',
+};
+
 export function SheetCard() {
   const { ctx } = usePiece(), { p, D } = ctx;
   const sheet = useStore(s => s.sheet), setSheet = useStore(s => s.setSheet);
@@ -41,6 +69,15 @@ export function SheetCard() {
       <div className="params">
         <label htmlFor="diam">Model diameter, mm<input id="diam" type="number" min="20" step="10" value={sheet.diam} onChange={e => setSheet({ diam: +e.target.value || 200 })} /></label>
         <label htmlFor="thick">Thickness, mm<input id="thick" type="number" min="0.5" step="0.5" value={sheet.thick} onChange={e => setSheet({ thick: +e.target.value || 3 })} /></label>
+      </div>
+      <div className="field">
+        <span id="exactLabel">Exact on the polyhedron</span>
+        <span className="seg" role="group" aria-labelledby="exactLabel">
+          {([['inside', 'Inside face'], ['middle', 'Middle'], ['outside', 'Outside face']] as [ExactSurface, string][]).map(([k, label]) => (
+            <button key={k} id={`exact-${k}`} aria-pressed={(sheet.exact ?? 'middle') === k} onClick={() => setSheet({ exact: k })}>{label}</button>
+          ))}
+        </span>
+        <span className="empty">{EXACT_NOTE[sheet.exact ?? 'middle']}</span>
       </div>
       <dl>
         <dt>Piece size</dt><dd>{fmt((Math.max(...xs) - Math.min(...xs)) * m)} × {fmt((Math.max(...ys) - Math.min(...ys)) * m)} mm</dd>
@@ -64,11 +101,13 @@ export function PieceCard() {
     <section className="card" id="pieceCard">
       <h2>Piece</h2>
       <div>
-        {p.crossings.length === 0 && <p className="empty">This face does not cross itself, so it needs no bridges.</p>}
-        {p.crossings.map((_, k) => (
+        {gaps.every(g => g.length === 0) && <p className="empty">{p.crossings.length ? 'Every place this face crosses itself is surrounded by material, so it needs no bridges.' : 'This face does not cross itself, so it needs no bridges.'}</p>}
+        {p.crossings.map((_, k) => gaps[k].length > 0 && (
           <div className="bridge" key={k}>
-            <div className="bhead"><b>Pinch {k + 1}</b></div>
-            {gaps[k].length === 0 && <p className="empty">No open gap here to bridge.</p>}
+            <div className="bhead">
+              <b>{crossingKind(gaps[k]) === 'pinch' ? 'Pinch' : 'Inner corner'} {k + 1}</b>
+              <span className="empty">{crossingKind(gaps[k]) === 'pinch' ? 'lobes meet only here: bridge one gap' : 'material on three sides: fill optional'}</span>
+            </div>
             {gaps[k].map((g, j) => {
               const reach = cfg.bridges[k][j], lim = coll?.free[k]?.[j];
               const style = cfg.styles[k]?.[j] ?? 'curve';

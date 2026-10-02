@@ -74,7 +74,10 @@ export interface Poly {
   F: number[][];
 }
 
-export interface Sheet { diam: number; thick: number }
+/** Which surface of the sheet lies exactly on the polyhedron's planes. */
+export type ExactSurface = 'inside' | 'middle' | 'outside';
+
+export interface Sheet { diam: number; thick: number; exact?: ExactSurface }
 
 export type BridgeStyle = 'curve' | 'straight';
 

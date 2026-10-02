@@ -1,16 +1,23 @@
 // The cut piece = face (non-zero fill) + bridges in the gaps beside each pinch
 // − halving slots − notches for other pieces' bridges. Every copy is placed by
 // the chosen symmetry group, so this one piece decides the whole model.
-import polygonClipping from 'polygon-clipping';
+import { difference, union } from './clip';
 import type { Design, MultiPolygon, PieceConfig, Poly, Ring, Sheet, Vec2, Vec3 } from '../types';
-import { cross, dot, inMP, isLeft, mul, winding } from './math';
+import { lineFrame, sheetSpan } from './edges';
+import { cross, dot, inMP, isLeft, mul, ringArea, winding } from './math';
 
 export interface Gap { a1: number; a2: number; alpha: number; mid: number; maxL: number }
 
 /** Everything piece geometry depends on. */
 export interface Ctx { p: Poly; D: Design; cfg: PieceConfig; gaps: Gap[][]; sheet: Sheet }
 
-export interface Piece { mp: MultiPolygon; t: number; bbox: [number, number, number, number] }
+export interface Piece {
+  mp: MultiPolygon;
+  t: number;
+  bbox: [number, number, number, number];
+  /** set when the cut could not be computed; mp is then the plain face */
+  error?: string;
+}
 
 export interface SlotInfo { e: 0 | 1; u: number; fixed: boolean; seed: number; free: boolean; conflict: boolean }
 
@@ -34,7 +41,8 @@ export function gapsAt(face: Vec2[], X: Vec2): Gap[] {
     const a2 = r2.ang + (i === rays.length - 1 ? 2 * Math.PI : 0), alpha = a2 - r1.ang;
     if (alpha < 1e-4 || alpha > Math.PI - 1e-4) return;
     const mid = (r1.ang + a2) / 2;
-    if (winding([X[0] + 1e-5 * Math.cos(mid), X[1] + 1e-5 * Math.sin(mid)], face) !== 0) return;
+    // probe 1e-3 out: pinch points are stored to 5 decimals, so a closer probe can land on the wrong side
+    if (winding([X[0] + 1e-3 * Math.cos(mid), X[1] + 1e-3 * Math.sin(mid)], face) !== 0) return;
     gaps.push({ a1: r1.ang, a2, alpha, mid, maxL: Math.min(r1.len, r2.len) });
   });
   return gaps;
@@ -42,14 +50,22 @@ export function gapsAt(face: Vec2[], X: Vec2): Gap[] {
 
 export const gapsFor = (p: Poly) => p.crossings.map(X => gapsAt(p.face, X));
 
-/** Default: bridge the widest gap at each pinch a third of the way out, curved. */
+/**
+ * What a self-crossing point is, from the gaps around it: a pinch (two gaps, the
+ * lobes meet only at the point, so it needs a bridge), an inner corner (one gap,
+ * material on three sides, a fill is optional), or surrounded (no gaps).
+ */
+export type CrossingKind = 'pinch' | 'corner' | 'surrounded';
+export const crossingKind = (gaps: Gap[]): CrossingKind => (gaps.length >= 2 ? 'pinch' : gaps.length === 1 ? 'corner' : 'surrounded');
+
+/** Default: bridge the widest gap at each pinch a third of the way out, curved; leave inner corners open. */
 export function defaultConfig(p: Poly): PieceConfig {
   const gaps = gapsFor(p);
   return {
     bridges: gaps.map(g => {
       let best = -1;
       g.forEach((q, j) => { if (best < 0 || q.alpha > g[best].alpha) best = j; });
-      return g.map((_, j) => (j === best ? 0.35 : 0));
+      return g.map((_, j) => (j === best && crossingKind(g) === 'pinch' ? 0.35 : 0));
     }),
     styles: gaps.map(g => g.map(() => 'curve' as const)),
     slots: {},
@@ -111,41 +127,93 @@ export function slotRing(ctx: Ctx, i: number, t: number, clear: number, solid?: 
   const L = Math.hypot(dx, dy);
   if (L < 1e-9) return null;
   dx /= L; dy /= L;
-  // a sheet of thickness t crossing at angle θ needs a perpendicular-cut slot of t·cot(θ/2)
-  const W = t / Math.tan(c.theta * Math.PI / 360) + clear;
-  // a bridge can add material past the face's edge: keep cutting until the slot leaves it
-  let run = 0;
+  // The slot must hold the other sheet wherever it passes through this one. At
+  // height z in this sheet, a point d across the line is inside the other sheet
+  // when zlo <= d·delta + z·gamma <= zhi; the slot spans every such d. Centred
+  // sheets give the familiar width t·cot(θ/2), symmetric about the line.
+  const lf = lineFrame(ctx, c.g);
+  if (!lf) return null;
+  const [zlo, zhi] = sheetSpan(ctx.sheet.exact ?? 'middle', t);
+  const ds = [zlo, zhi].flatMap(z => [zlo - clear, zhi + clear].map(b => (b - z * lf.gamma) / lf.delta));
+  // across-line unit vector consistent with the slot direction
+  const nx0 = -dy, ny0 = dx, sgn = nx0 * lf.w2[0] + ny0 * lf.w2[1] >= 0 ? 1 : -1;
+  const dlo = Math.min(...ds) * sgn, dhi = Math.max(...ds) * sgn;
+  const across = [Math.min(dlo, dhi), Math.max(dlo, dhi)], W = across[1] - across[0];
+  // Carry the slot on until both of its sides have left the outline. Where the
+  // edge meets the slot at a slant, one side exits sooner than the other; stopping
+  // short would leave a lip of material in the mouth. A bridge can also add
+  // material past the face's edge, which this covers too.
+  let run = W * 0.25;
   if (solid) {
-    const step = Math.max(t / 8, 1e-4);
-    for (let r = step; r < 2; r += step) {
-      if (!inMP([E[0] - dx * r, E[1] - dy * r], solid)) break;
-      run = r;
+    const step = Math.max(t / 16, 1e-4);
+    for (const off of [across[0], (across[0] + across[1]) / 2, across[1]]) {
+      const ox = -dy * off, oy = dx * off;
+      let r = 0;
+      for (let s = step; s < 2; s += step) {
+        if (!inMP([E[0] + ox - dx * s, E[1] + oy - dy * s], solid)) break;
+        r = s;
+      }
+      run = Math.max(run, r + step);
     }
   }
-  const ext = run + W * 0.25 + clear;
+  const ext = run + clear;
   const f: Vec2 = [E[0] - dx * ext, E[1] - dy * ext], to: Vec2 = [P[0] + dx * clear / 2, P[1] + dy * clear / 2];
-  const nx = -dy * W / 2, ny = dx * W / 2;
-  return [[f[0] + nx, f[1] + ny], [to[0] + nx, to[1] + ny], [to[0] - nx, to[1] - ny], [f[0] - nx, f[1] - ny], [f[0] + nx, f[1] + ny]];
+  const at = (q: Vec2, off: number): Vec2 => [q[0] - dy * off, q[1] + dx * off];
+  return [at(f, across[1]), at(to, across[1]), at(to, across[0]), at(f, across[0]), at(f, across[1])];
 }
 
 /** Placement of copy g: the identity for the canonical piece. */
 export const placement = (D: Design, g: number) => (g ? D.place[g] : [1, 0, 0, 0, 1, 0, 0, 0, 1]);
 
+/** Keep the part of a convex polygon with lo <= p[1] <= hi (Sutherland–Hodgman on two lines). */
+function clipBand(poly: Vec2[], lo: number, hi: number): Vec2[] {
+  const clip = (pts: Vec2[], inside: (q: Vec2) => boolean, cut: (a: Vec2, b: Vec2) => Vec2) => {
+    const out: Vec2[] = [];
+    pts.forEach((q, i) => {
+      const prev = pts[(i + pts.length - 1) % pts.length];
+      if (inside(q)) { if (!inside(prev)) out.push(cut(prev, q)); out.push(q); }
+      else if (inside(prev)) out.push(cut(prev, q));
+    });
+    return out;
+  };
+  const at = (y: number) => (a: Vec2, b: Vec2): Vec2 => { const f = (y - a[1]) / (b[1] - a[1]); return [a[0] + f * (b[0] - a[0]), y]; };
+  return clip(clip(poly, q => q[1] >= lo, at(lo)), q => q[1] <= hi, at(hi));
+}
+
+/** Convex hull (monotone chain), counter-clockwise. */
+function hull(pts: Vec2[]): Vec2[] {
+  const P = [...pts].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  if (P.length < 3) return P;
+  const half = (list: Vec2[]) => {
+    const h: Vec2[] = [];
+    for (const q of list) {
+      while (h.length >= 2 && isLeft(h[h.length - 2], h[h.length - 1], q) <= 0) h.pop();
+      h.push(q);
+    }
+    h.pop();
+    return h;
+  };
+  return [...half(P), ...half([...P].reverse())];
+}
+
 /**
  * Room for every other piece's bridges. Another piece G meets this piece's plane
- * along a line; at height z inside this sheet, the points also inside G's sheet
- * form a strip along that line, and a point there belongs to G's bridge when its
- * projection onto G's plane lands in the bridge. Sampling z through the thickness
- * and taking the union gives the region to cut. Every piece gets the same cut, so
- * each bridge always finds its notch.
+ * along a line. In coordinates s along that line, d across it in this plane, e
+ * across it in G's plane and z through this sheet, a point of G's bridge collides
+ * where (s, e) is in the bridge, |z| <= t/2 and the point lies inside G's sheet.
+ * For each triangle of the bridge that set is convex, so its outline in this
+ * plane is the convex hull of its cross-sections on the four bounding planes
+ * (the two faces of each sheet). The union of the hulls is the exact notch.
+ * Every piece gets the same cut, so each bridge always finds its notch.
  */
 export function notchRings(ctx: Ctx, t: number, clear: number): Ring[] {
   const { p, D } = ctx, { c, u, v, n } = p.frame, out: Ring[] = [];
+  const [zlo, zhi] = sheetSpan(ctx.sheet.exact ?? 'middle', t);
+  const minArea = (t / 60) ** 2;   // about (0.05 mm)² for 3 mm sheet
   const bridges = bridgeRings(ctx);
   if (!bridges.length) return out;
   const lift = (q: Vec2): Vec3 => [c[0] + q[0] * u[0] + q[1] * v[0], c[1] + q[0] * u[1] + q[1] * v[1], c[2] + q[0] * u[2] + q[1] * v[2]];
   const flat = (P: Vec3): Vec2 => { const w: Vec3 = [P[0] - c[0], P[1] - c[1], P[2] - c[2]]; return [dot(w, u), dot(w, v)]; };
-  const zs = [-0.5, -0.33, -0.17, 0, 0.17, 0.33, 0.5].map(f => f * t);
   D.place.forEach((R, g) => {
     if (!g) return;
     const nG = mul(R, n), cG = mul(R, c);
@@ -160,22 +228,40 @@ export function notchRings(ctx: Ctx, t: number, clear: number): Ring[] {
     const al = Math.abs(alpha) < 1e-3 ? Math.sign(alpha || 1) * 1e-3 : alpha;
     if (Math.abs(delta) < 1e-9) return;
     for (const br of bridges) {
+      const pieces: Ring[] = [];
       const P3 = br.map(q => mul(R, lift(q)));
       const h = P3.map(P => dot([P[0] - c[0], P[1] - c[1], P[2] - c[2]], n));
-      if (Math.min(...h) > t / 2 + clear || Math.max(...h) < -t / 2 - clear) continue;
+      if (Math.min(...h) > zhi + t + clear || Math.max(...h) < zlo - t - clear) continue;
       const se = P3.map(P => { const w: Vec3 = [P[0] - a3[0], P[1] - a3[1], P[2] - a3[2]]; return [dot(w, dir), dot(w, wG)] as Vec2; });
-      const s0 = Math.min(...se.map(q => q[0])) - clear, s1 = Math.max(...se.map(q => q[0])) + clear;
       const toF = (s: number, d: number) => flat([a3[0] + s * dir[0] + d * wF[0], a3[1] + s * dir[1] + d * wF[1], a3[2] + s * dir[2] + d * wF[2]]);
-      for (const z of zs) {
-        // inside G's sheet: |d·delta + z·gamma| <= t/2 (+ clearance)
-        const da = (-(t / 2 + clear) - z * gamma) / delta, db = ((t / 2 + clear) - z * gamma) / delta;
-        const lo = Math.min(da, db), hi = Math.max(da, db);
-        const strip: Ring = [toF(s0, lo), toF(s1, lo), toF(s1, hi), toF(s0, hi), toF(s0, lo)];
-        const ring = se.map(([s, e]) => toF(s, (e - z * beta) / al));
-        try {
-          for (const poly of polygonClipping.intersection([ring], [strip])) out.push(poly[0] as Ring);
-        } catch { /* degenerate sliver */ }
+      // inside G's sheet: glo <= d·delta + z·gamma <= ghi; on G's plane e = d·alpha + z·beta
+      const glo = zlo - clear, ghi = zhi + clear, k = beta - al * gamma / delta;
+      const sorted = (a: number, b: number): [number, number] => (a < b ? [a, b] : [b, a]);
+      // the bridge is star-shaped from the pinch (its first point): fan it into triangles
+      for (let i = 1; i < se.length - 2; i++) {
+        const tri: Vec2[] = [se[0], se[i], se[i + 1]], pts: Vec2[] = [];
+        // cross-sections on this sheet's faces
+        for (const z of [zlo, zhi]) {
+          const [dlo, dhi] = sorted((glo - z * gamma) / delta, (ghi - z * gamma) / delta);
+          const [elo, ehi] = sorted(dlo * al + z * beta, dhi * al + z * beta);
+          for (const [s, e] of clipBand(tri, elo, ehi)) pts.push([s, (e - z * beta) / al]);
+        }
+        // cross-sections on G's sheet faces, d·delta + z·gamma = b, for zlo <= z <= zhi
+        for (const b of [glo, ghi]) {
+          const e0 = b * al / delta;
+          const [elo, ehi] = sorted(e0 + k * zlo, e0 + k * zhi);
+          for (const [s, e] of clipBand(tri, elo, ehi)) {
+            const zs = Math.abs(k) < 1e-9 ? [zlo, zhi] : [(e - e0) / k];
+            for (const z of zs) pts.push([s, (b - z * gamma) / delta]);
+          }
+        }
+        if (pts.length < 3) continue;
+        const h = hull(pts);
+        if (ringArea([...h, h[0]]) < minArea) continue;     // a sliver: nothing to cut
+        pieces.push([...h.map(([s, d]) => toF(s, d)), toF(...h[0])]);
       }
+      // merge this bridge's pieces locally: cheap, and leaves the final cut a few shapes instead of thousands
+      if (pieces.length) for (const poly of union(pieces)) out.push(...poly);
     }
   });
   return out;
@@ -183,18 +269,20 @@ export function notchRings(ctx: Ctx, t: number, clear: number): Ring[] {
 
 export function buildPiece(ctx: Ctx): Piece {
   const m = mmPerUnit(ctx.sheet), t = (ctx.sheet.thick || 3) / m, clear = (ctx.cfg.clear || 0) / m;
-  let mp: MultiPolygon;
+  let mp: MultiPolygon, error: string | undefined;
   try {
-    mp = polygonClipping.union([close(ctx.p.face)], ...bridgeRings(ctx).map(r => [r])) as MultiPolygon;
-    const solid = mp;
+    const solid = union([close(ctx.p.face), ...bridgeRings(ctx)]);
     const cuts = [
       ...ctx.p.contacts.map((_, i) => slotRing(ctx, i, t, clear, solid)).filter((r): r is Ring => !!r),
       ...notchRings(ctx, t, clear),
-    ].map(r => [r]);
-    if (cuts.length) mp = polygonClipping.difference(mp, ...cuts) as MultiPolygon;
-  } catch {
-    mp = [[close(ctx.p.face)]];
+    ];
+    mp = difference(solid, cuts);
+    if (!mp.length) throw new Error('nothing left after cutting');
+  } catch (err) {
+    // never pass off the uncut face as a result: say the cut failed
+    mp = union([close(ctx.p.face)]);
+    error = err instanceof Error ? err.message : String(err);
   }
   const xs = mp.flatMap(poly => poly[0].map(q => q[0])), ys = mp.flatMap(poly => poly[0].map(q => q[1]));
-  return { mp, t, bbox: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] };
+  return { mp, t, bbox: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)], error };
 }

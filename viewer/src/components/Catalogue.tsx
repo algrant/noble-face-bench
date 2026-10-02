@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { useStore } from '../store';
 import type { Poly } from '../types';
 
@@ -23,6 +23,12 @@ export function Catalogue() {
     return list;
   }, [data, f]);
 
+  // keep the open polyhedron in view, e.g. when the page reopens on it
+  const listRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    listRef.current?.querySelector('.item[aria-current="true"]')?.scrollIntoView({ block: 'nearest' });
+  }, [name, shown]);
+
   let lastHead = '';
   return (
     <aside className="rail">
@@ -35,7 +41,7 @@ export function Catalogue() {
       </fieldset>
       <label className="chk"><input type="checkbox" id="sortX" checked={f.sortX} onChange={e => setFilter({ sortX: e.target.checked })} /> Sort by crossings, fewest first</label>
       <div className="count">{shown.length} of {data.length} shown</div>
-      <div className="list" role="list">
+      <div className="list" role="list" ref={listRef}>
         {shown.length === 0 && <p className="empty" style={{ padding: '8px 6px' }}>No polyhedra match. Widen the crossing range or clear the filter.</p>}
         {shown.map(p => {
           const head = f.sortX ? '' : `${p.dof} degree${p.dof === 1 ? '' : 's'} of freedom`;

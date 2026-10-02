@@ -23,6 +23,14 @@ test('loads every polyhedron without console errors', async ({ page }) => {
   expect(errors).toEqual([]);
 });
 
+test('the open polyhedron is named in the side panel and the tab, and stays in view in the list', async ({ page }) => {
+  await open(page, 'gD-30.1');
+  await page.reload();
+  await expect(page.locator('#polyName')).toHaveText('gD-30.1');
+  await expect(page).toHaveTitle(/^gD-30\.1 · Noble Face Bench$/);
+  await expect(page.locator('.item[aria-current="true"]')).toBeInViewport();
+});
+
 test('crossing filter narrows the list', async ({ page }) => {
   await open(page, 'sC-5.1');
   await page.fill('#xmax', '5');
@@ -37,7 +45,9 @@ test('piece checks update in place without moving the controls', async ({ page }
   const status = page.locator('.canvas-wrap #pieceStatus');
   await expect(status).toContainText('One piece');
   await expect(status).toContainText('No collisions');
-  const card = page.locator('#pieceCard'), before = await card.boundingBox();
+  const card = page.locator('#pieceCard');
+  await expect(card).toBeInViewport();
+  const before = await card.boundingBox();
   await page.locator('#reach-0-0').fill('0.6');
   await expect(status).toContainText('No collisions');
   expect(await card.boundingBox()).toEqual(before);

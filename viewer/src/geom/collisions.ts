@@ -2,9 +2,10 @@
 // another copy of the piece (placed by the symmetry group) occupies it.
 import type { Vec2, Vec3 } from '../types';
 import { inMP, inRing, mul, mulT, segDist } from './math';
+import { edgeOverlap, sheetSpan } from './edges';
 import { filletRing, mmPerUnit, type Ctx, type Piece } from './piece';
 
-/** 0 collision · 1 edge fold · 2 crowded corner or pinch · 3 sharp edge */
+/** 0 collision · 1 thin edge seam (< 1 mm) · 2 crowded corner or pinch · 3 edge overlap (≥ 1 mm) */
 export type CellKind = 0 | 1 | 2 | 3;
 /** [x, y, kind, other piece] */
 export type Cell = [number, number, CellKind, number];
@@ -26,28 +27,28 @@ export interface Collisions {
 
 export function computeCollisions(ctx: Ctx, pc: Piece): Collisions {
   const { p, D } = ctx, { c, u, v, n } = p.frame, t = pc.t, [x0, y0, x1, y1] = pc.bbox, m = mmPerUnit(ctx.sheet);
+  const [zlo, zhi] = sheetSpan(ctx.sheet.exact ?? 'middle', t);
   const step = Math.max(x1 - x0, y1 - y0) / 150;
   const others = D.place.map((R, g) => (g ? { g, R, cg: mul(R, c), ng: mul(R, n) } : null)).filter(o => !!o);
-  // two sheets meeting at an edge with an angle φ between them overlap up to
-  // (t/2)/tan(φ/2) from it: a sliver when they open out, several mm when they fold back
+  // Two sheets meeting at a shared edge overlap beside it, by an amount set by the
+  // angle between them and where each sheet sits on its plane: measured exactly in
+  // the cross-section. Under 1 mm reads as a seam; more is a real edge overlap.
+  // "notch" is the same measure on the far side of the edge, where a bridge sits.
   const seams: Record<number, { a: Vec2; b: Vec2; sharp: boolean; w: number; notch: number }[]> = {};
-  for (const k of p.contacts) {
-    if (k.kind !== 'edge' || k.fold == null) continue;
-    (seams[k.g] ||= []).push({
-      a: k.a, b: k.b, sharp: k.fold < 90,
-      w: t / 2 / Math.tan(k.fold * Math.PI / 360) + step,
-      notch: t / 2 / Math.tan(k.theta * Math.PI / 360) + step,
-    });
-  }
+  p.contacts.forEach((k, i) => {
+    if (k.kind !== 'edge') return;
+    const w = edgeOverlap(ctx, i, zlo, zhi);
+    (seams[k.g] ||= []).push({ a: k.a, b: k.b, sharp: w * m >= 1, w: w + step, notch: edgeOverlap(ctx, i, zlo, zhi, true) + step });
+  });
   // corners and pinches are where several pieces meet at one point: crowded by nature
   const near = (q: Vec2, r: number) => p.face.some(V => Math.hypot(q[0] - V[0], q[1] - V[1]) < r) || p.crossings.some(X => Math.hypot(q[0] - X[0], q[1] - X[1]) < 0.75 * r);
   // which other piece (if any) occupies point (x, y) of this piece's sheet
   const probe = (x: number, y: number): number => {
-    for (const z of [-0.45 * t, 0, 0.45 * t]) {
+    for (const z of [zlo + 0.05 * t, (zlo + zhi) / 2, zhi - 0.05 * t]) {
       const P: Vec3 = [c[0] + x * u[0] + y * v[0] + z * n[0], c[1] + x * u[1] + y * v[1] + z * n[1], c[2] + x * u[2] + y * v[2] + z * n[2]];
       for (const o of others) {
         const dz = (P[0] - o.cg[0]) * o.ng[0] + (P[1] - o.cg[1]) * o.ng[1] + (P[2] - o.cg[2]) * o.ng[2];
-        if (Math.abs(dz) >= t / 2) continue;
+        if (dz <= zlo || dz >= zhi) continue;
         const Q = mulT(o.R, P), d = [Q[0] - c[0], Q[1] - c[1], Q[2] - c[2]];
         if (inMP([d[0] * u[0] + d[1] * u[1] + d[2] * u[2], d[0] * v[0] + d[1] * v[1] + d[2] * v[2]], pc.mp)) return o.g;
       }

@@ -13,7 +13,7 @@ export function winding(p: Vec2, Q: Vec2[]): number {
   return w;
 }
 
-/** Even-odd point in ring (rings from polygon-clipping are simple). */
+/** Even-odd point in ring (rings from the polygon booleans are simple). */
 export function inRing(p: Vec2, R: Ring): boolean {
   let inside = false;
   for (let i = 0, j = R.length - 1; i < R.length; j = i++) {

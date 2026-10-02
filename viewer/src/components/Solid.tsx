@@ -3,11 +3,12 @@
 // where slabs pass through each other. MiniView: the polyhedron at a glance.
 import { Line, OrbitControls } from '@react-three/drei';
 import { Canvas, useThree } from '@react-three/fiber';
-import polygonClipping from 'polygon-clipping';
 import { useEffect, useMemo } from 'react';
 import * as THREE from 'three';
 import { useColors } from '../colors';
 import { mul } from '../geom/math';
+import { sheetSpan } from '../geom/edges';
+import { union } from '../geom/clip';
 import { mmPerUnit, placement } from '../geom/piece';
 import { useStore } from '../store';
 import { usePiece } from '../usePiece';
@@ -15,15 +16,15 @@ import type { Design, Frame, MultiPolygon, Vec2, Vec3 } from '../types';
 
 const PLYWOOD = '#d8c6a0';
 
-/** Outline (with holes) in model units → geometry in millimetres, extruded through the sheet when t > 0. */
-function pieceGeometry(mp: MultiPolygon, m: number, t: number) {
+/** Outline (with holes) in model units → geometry in millimetres, extruded from z = zlo through the sheet when t > 0. */
+function pieceGeometry(mp: MultiPolygon, m: number, t: number, zlo = -t / 2) {
   const shapes = mp.map(poly => {
     const sh = new THREE.Shape(poly[0].slice(0, -1).map(q => new THREE.Vector2(q[0] * m, q[1] * m)));
     for (const h of poly.slice(1)) sh.holes.push(new THREE.Path(h.slice(0, -1).map(q => new THREE.Vector2(q[0] * m, q[1] * m))));
     return sh;
   });
   const geo = t > 0 ? new THREE.ExtrudeGeometry(shapes, { depth: t, bevelEnabled: false, curveSegments: 1 }) : new THREE.ShapeGeometry(shapes);
-  if (t > 0) geo.translate(0, 0, -t / 2);
+  if (t > 0) geo.translate(0, 0, zlo);
   return { geo, edges: new THREE.EdgesGeometry(geo, 25) };
 }
 
@@ -38,11 +39,11 @@ const lift = (fr: Frame, q: Vec2, z = 0): Vec3 => [0, 1, 2].map(i => fr.c[i] + q
 /** Points in the piece's own frame (mm), drawn on every copy. */
 interface Marks { key: string; pts: Float32Array; color: string; size: number }
 
-function PieceSet({ mp, m, t, colorOf, xray, opacity = 1, edgeColor, marks = [] }: {
-  mp: MultiPolygon; m: number; t: number; colorOf: (g: number) => string | null; xray: boolean; opacity?: number; edgeColor: string; marks?: Marks[];
+function PieceSet({ mp, m, t, zlo, colorOf, xray, opacity = 1, edgeColor, marks = [] }: {
+  mp: MultiPolygon; m: number; t: number; zlo?: number; colorOf: (g: number) => string | null; xray: boolean; opacity?: number; edgeColor: string; marks?: Marks[];
 }) {
   const { ctx } = usePiece(), { p, D } = ctx;
-  const { geo, edges } = useMemo(() => pieceGeometry(mp, m, t), [mp, m, t]);
+  const { geo, edges } = useMemo(() => pieceGeometry(mp, m, t, zlo), [mp, m, t, zlo]);
   useEffect(() => () => { geo.dispose(); edges.dispose(); }, [geo, edges]);
   const items = useMemo(() => D.place.map((_, g) => ({ g, color: colorOf(g), M: placeMatrix(D, p.frame, g, m) })).filter(x => x.color), [D, p, m, colorOf]);
   const transparent = xray || opacity < 1;
@@ -101,6 +102,7 @@ export function SolidView({ fitSignal }: { fitSignal: number }) {
   const { ctx, piece, coll } = usePiece(), { p } = ctx;
   const { show, xray } = useStore(s => s.solid);
   const m = mmPerUnit(ctx.sheet), t = piece.t * m, fr = p.frame;
+  const [zlo, zhi] = sheetSpan(ctx.sheet.exact ?? 'middle', t);
 
   // Every piece is identical, so every piece has the same overlaps: draw the marks
   // on every copy. Colouring a neighbour only means something relative to one
@@ -122,9 +124,9 @@ export function SolidView({ fitSignal }: { fitSignal: number }) {
   // collision (red) and sharp-edge (purple) marks on both faces, in the piece's own frame
   const marks = useMemo<Marks[]>(() => [[0, C.cut], [3, C['accent-2']]].flatMap(([kind, color]) => {
     const pts: number[] = [];
-    for (const c of coll?.cells ?? []) if (c[2] === kind) for (const z of [t / 2 + 0.05, -t / 2 - 0.05]) pts.push(c[0] * m, c[1] * m, z);
+    for (const c of coll?.cells ?? []) if (c[2] === kind) for (const z of [zhi + 0.05, zlo - 0.05]) pts.push(c[0] * m, c[1] * m, z);
     return pts.length ? [{ key: `${kind}-${pts.length}`, pts: new Float32Array(pts), color: color as string, size: (coll?.step ?? 0.01) * m * 1.1 }] : [];
-  }), [coll, t, m, C]);
+  }), [coll, m, C, zlo, zhi]);
 
   const shown = show === 'all' ? p.nfaces : [...Array(p.nfaces).keys()].filter(g => colorOf(g)).length;
   const target = useMemo(() => fr.c.map(x => x * m * 0.6) as Vec3, [fr, m]);
@@ -133,7 +135,7 @@ export function SolidView({ fitSignal }: { fitSignal: number }) {
       <Canvas id="solid" gl={{ antialias: true, preserveDrawingBuffer: true }} camera={{ fov: 30 }} onContextMenu={e => e.preventDefault()}>
         <hemisphereLight args={[0xffffff, 0x404840, 1.2]} />
         <CameraLight />
-        <PieceSet mp={piece.mp} m={m} t={t} colorOf={colorOf} xray={xray} edgeColor="#2a2418" marks={marks} />
+        <PieceSet mp={piece.mp} m={m} t={t} zlo={zlo} colorOf={colorOf} xray={xray} edgeColor="#2a2418" marks={marks} />
         <OrbitControls makeDefault enableDamping={false} />
         <FrameCamera normal={fr.n} target={target} dist={m * 4.2} signal={fitSignal} />
       </Canvas>
@@ -152,7 +154,7 @@ export function MiniView() {
   const stage = useStore(s => s.stage), hover = useStore(s => s.hover), pin = useStore(s => s.pin);
   const sel = stage >= 2 ? (pin >= 0 ? pin : hover) : -1, hiFace = sel >= 0 ? p.contacts[sel]?.g ?? -1 : -1;
   // the raw face as simple polygons (non-zero fill), or the cut piece in the Piece step
-  const faceMP = useMemo(() => polygonClipping.union([[...p.face, p.face[0]]]) as MultiPolygon, [p]);
+  const faceMP = useMemo<MultiPolygon>(() => union([[...p.face, p.face[0]]]), [p]);
   const mp = stage === 3 ? piece.mp : faceMP;
   const colorOf = useMemo(() => (g: number) => (g === 0 ? C.accent : g === hiFace ? C['accent-2'] : C.sheet), [C, hiFace]);
   const line = sel >= 0 && p.contacts[sel] ? [lift(p.frame, p.contacts[sel].a), lift(p.frame, p.contacts[sel].b)] : null;

@@ -53,7 +53,7 @@ export const useStore = create<State>()(
       stage: 0,
       hover: -1,
       pin: -1,
-      sheet: { diam: 200, thick: 3 },
+      sheet: { diam: 200, thick: 3, exact: 'middle' },
       filter: { q: '', onlyX: false, xmin: '', xmax: '', sortX: false },
       configs: {},
       solid: { on: false, show: 'all', xray: false },
