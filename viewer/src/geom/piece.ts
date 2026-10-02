@@ -1,9 +1,9 @@
 // The cut piece = face (non-zero fill) + bridges in the gaps beside each pinch
 // − halving slots − notches for other pieces' bridges. Every copy is placed by
 // the chosen symmetry group, so this one piece decides the whole model.
-import { difference, union } from './clip';
+import { difference, differenceRegion, grow, union } from './clip';
 import type { Design, FaceFill, MultiPolygon, PieceConfig, Poly, Ring, Sheet, Vec2, Vec3 } from '../types';
-import { lineFrame, sheetSpan } from './edges';
+import { clearTrim, edgeSection, equalTrim, lineFrame, sheetSpan, swapSection, tabExtension, type EdgeSection } from './edges';
 import { cross, dot, inFace, inMP, isLeft, mul, ringArea } from './math';
 
 export interface Gap { a1: number; a2: number; alpha: number; mid: number; maxL: number }
@@ -272,12 +272,23 @@ export function buildPiece(ctx: Ctx): Piece {
   const m = mmPerUnit(ctx.sheet), t = (ctx.sheet.thick || 3) / m, clear = (ctx.cfg.clear || 0) / m;
   let mp: MultiPolygon, error: string | undefined;
   try {
-    const solid = union([close(ctx.p.face), ...bridgeRings(ctx)], ctx.cfg.fill === 'open');
+    const edges = edgeRings(ctx, t, clear), bridges = bridgeRings(ctx);
+    const solid = union([close(ctx.p.face), ...bridges, ...edges.add], ctx.cfg.fill === 'open');
     const cuts = [
       ...ctx.p.contacts.map((_, i) => slotRing(ctx, i, t, clear, solid)).filter((r): r is Ring => !!r),
       ...notchRings(ctx, t, clear),
     ];
     mp = difference(solid, cuts);
+    // Edge trims and finger gaps keep clear of bridges: a bridge attaches to its
+    // lobes along these edges, so cutting the strip beside it would cut it loose.
+    // Its notches already make room for the neighbour there.
+    if (edges.cut.length) {
+      const keep = bridges.length ? grow(union(bridges), edges.depth + t / 2) : [];
+      const edgeCut = keep.length ? differenceRegion(union(edges.cut), keep) : union(edges.cut);
+      mp = differenceRegion(mp, edgeCut);
+    }
+    // scraps under 1 mm² (where cuts from two edges meet at a corner) fall out on the cutter
+    mp = mp.filter(poly => ringArea(poly[0]) * m * m >= 1);
     if (!mp.length) throw new Error('nothing left after cutting');
   } catch (err) {
     // never pass off the uncut face as a result: say the cut failed
@@ -286,4 +297,82 @@ export function buildPiece(ctx: Ctx): Piece {
   }
   const xs = mp.flatMap(poly => poly[0].map(q => q[0])), ys = mp.flatMap(poly => poly[0].map(q => q[1]));
   return { mp, t, bbox: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)], error };
+}
+
+/* ---------- edge treatments ---------- */
+
+/** An edge orbit: the lower class of an edge and its partner, and whether the two are the same. */
+export function edgeOrbit(D: Design, i: number) {
+  const cls = D.cls[i], j = D.partner[i], pcls = j == null ? cls : D.cls[j];
+  return { rep: Math.min(cls, pcls), isRep: cls <= pcls, self: cls === pcls };
+}
+
+/**
+ * Finger count along an edge of model length L: from the target width, then made
+ * valid. A self-partnered edge (a half-turn swaps the two pieces along it) needs an
+ * even count: the pattern must equal its own complement reversed. Any other edge
+ * uses an odd count with one class owning both ends, so the pattern reads the same
+ * either way along the edge and its partner gets the complement.
+ */
+export function fingerCount(Lmm: number, widthMm: number, self: boolean, override?: number): number {
+  const want = override ?? Math.max(1, Math.round(Lmm / Math.max(0.5, widthMm)));
+  if (self) return Math.max(2, want % 2 ? want + 1 : want);
+  return Math.max(1, want % 2 ? want : want + 1);
+}
+
+/** Material to add (tabs) and cut (trims, finger gaps) along every shared edge, per the edge choices. */
+export function edgeRings(ctx: Ctx, t: number, clear: number): { add: Ring[]; cut: Ring[]; depth: number } {
+  const { p, D, cfg } = ctx, add: Ring[] = [], cut: Ring[] = [];
+  let depth = 0;   // deepest cut back from any edge
+  const choices = cfg.edges ?? {};
+  if (!Object.values(choices).some(c => c.mode !== 'overlap')) return { add, cut, depth };
+  const m = mmPerUnit(ctx.sheet), [zlo, zhi] = sheetSpan(ctx.sheet.exact ?? 'middle', t), eps = t * 1e-3;
+  p.contacts.forEach((c, i) => {
+    if (c.kind !== 'edge') return;
+    const orbit = edgeOrbit(D, i), choice = choices[orbit.rep];
+    if (!choice || choice.mode === 'overlap') return;
+    const S = edgeSection(ctx, i, zlo, zhi);
+    if (!S) return;
+    const L = Math.hypot(c.b[0] - c.a[0], c.b[1] - c.a[1]), e: Vec2 = [(c.b[0] - c.a[0]) / L, (c.b[1] - c.a[1]) / L];
+    // a band along the edge: s from s0 to s1 along it, d from d0 to d1 into this piece's material
+    const band = (s0: number, s1: number, d0: number, d1: number): Ring => {
+      const at = (s: number, d: number): Vec2 => [c.a[0] + e[0] * s + S.m2[0] * d, c.a[1] + e[1] * s + S.m2[1] * d];
+      return [at(s0, d0), at(s1, d0), at(s1, d1), at(s0, d1), at(s0, d0)];
+    };
+    const shape = choice.shape ?? 'outside';
+    // this piece owning a stretch: run its tab out to close the corner
+    const own = (s0: number, s1: number) => {
+      const ext = tabExtension(S, shape);
+      if (ext > eps) add.push(band(s0, s1, -ext, eps));
+      else if (ext < -eps) { cut.push(band(s0, s1, -eps, -ext)); depth = Math.max(depth, -ext); }
+    };
+    // the neighbour owning a stretch: cut this piece back clear of the neighbour's tab
+    const yieldTo = (s0: number, s1: number, pad: number) => {
+      const trim = clearTrimFor(S, tabExtension(swapSection(S), shape));
+      cut.push(band(Math.max(0, s0 - pad), Math.min(L, s1 + pad), -eps, trim + clear));
+      depth = Math.max(depth, trim + clear);
+    };
+    if (choice.mode === 'trim') {
+      const d = equalTrim(S) + clear / 2;
+      cut.push(band(0, L, -eps, d));
+      depth = Math.max(depth, d);
+    } else if (choice.mode === 'butt') {
+      if (orbit.self) return;   // symmetry forces both pieces alike: no runner possible
+      const runs = (choice.runner ?? 'rep') === 'rep' ? orbit.isRep : !orbit.isRep;
+      if (runs) own(0, L); else yieldTo(0, L, 0);
+    } else {
+      const n = fingerCount(L * m, cfg.fingerWidth ?? 3 * ctx.sheet.thick, orbit.self, choice.count);
+      const endsMine = orbit.self || ((choice.runner ?? 'rep') === 'rep' ? orbit.isRep : !orbit.isRep);
+      for (let k = 0; k < n; k++) {
+        const s0 = (k * L) / n, s1 = ((k + 1) * L) / n, mine = (k % 2 === 0) === endsMine;
+        if (mine) own(s0, s1); else yieldTo(s0, s1, clear / 2);
+      }
+    }
+  });
+  return { add, cut, depth };
+}
+
+/** Trim this sheet needs to clear the neighbour's sheet carried past the edge by ext. */
+function clearTrimFor(S: EdgeSection, extOther: number): number {
+  return clearTrim(swapSection(S), extOther);
 }

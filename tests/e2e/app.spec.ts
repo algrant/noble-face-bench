@@ -84,3 +84,14 @@ test('solid 3D view draws the pieces', async ({ page }) => {
   await page.click('#solidBtn');
   await expect(page.locator('#face')).toBeVisible();
 });
+
+test('choosing fingers for an edge type cuts fingers and updates the checks', async ({ page }) => {
+  await open(page, 'C-1');
+  await page.click('#s3');
+  const status = page.locator('#pieceStatus');
+  await expect(status).toContainText('Sharp edges overlap');
+  await page.locator('.edge').first().getByRole('button', { name: 'Fingers' }).click();
+  await expect(status).not.toContainText('Sharp edges overlap');
+  await expect(status).toContainText('One piece');
+  await expect(page.locator('.edge').first()).toContainText('Even count');
+});

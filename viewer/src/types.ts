@@ -84,6 +84,20 @@ export type BridgeStyle = 'curve' | 'straight';
 export interface SlotChoice { flip?: boolean; u?: number }
 
 /**
+ * How one kind of shared edge is joined. An edge, its copies around the piece and
+ * its partner on the neighbouring piece all follow one choice, keyed by the lower
+ * of the two classes ("rep"); "runner" says which class runs past or owns the end
+ * fingers: the rep class or its partner.
+ */
+export interface EdgeChoice {
+  mode: 'overlap' | 'trim' | 'butt' | 'fingers';
+  runner?: 'rep' | 'partner';
+  shape?: 'outside' | 'inside';
+  /** finger count; omit to derive from the target finger width */
+  count?: number;
+}
+
+/**
  * Which parts of a self-crossing face are material: filled (non-zero: everything
  * the outline goes round) or open centre (even-odd: leaves out regions it goes
  * round twice, such as the middle of a star, where other pieces pass through).
@@ -100,4 +114,8 @@ export interface PieceConfig {
   slots: Record<number, SlotChoice>;
   /** slot clearance, mm */
   clear: number;
+  /** per edge orbit, keyed by its rep class */
+  edges?: Record<number, EdgeChoice>;
+  /** target finger width, mm (default 3 × sheet thickness) */
+  fingerWidth?: number;
 }

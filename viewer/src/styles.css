@@ -169,6 +169,11 @@ label output.over, .reach.over { color: var(--cut); }
 .polytitle { gap: 2px; }
 .pname { font: 700 26px/1.1 var(--font-display); letter-spacing: -.01em; }
 .pmeta { font-size: 12px; color: var(--muted); line-height: 1.45; }
+.edges { display: grid; gap: 6px; padding-block: 6px; border-top: 1px solid var(--line); }
+.edge { display: grid; gap: 4px; padding-block: 4px; }
+.edgeopts { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.inline { display: inline-flex; gap: 6px; align-items: center; font-size: 12px; color: var(--muted); }
+.inline input { width: 4.5em; padding: 3px 5px; border: 1px solid var(--line); border-radius: 5px; background: var(--bg); color: var(--fg); font: 12px var(--font-mono); }
 .legend { display: grid; gap: 4px; font-size: 12px; color: var(--muted); }
 .legend div { display: flex; gap: 8px; align-items: center; }
 .legend b { display: inline-block; width: 18px; height: 0; border-top: 2px solid; }

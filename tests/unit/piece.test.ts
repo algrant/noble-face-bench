@@ -4,10 +4,10 @@ import { describe, expect, test } from 'vitest';
 import { computeCollisions } from '../../viewer/src/geom/collisions';
 import { inMP } from '../../viewer/src/geom/math';
 import { edgeOverlap, sheetSpan } from '../../viewer/src/geom/edges';
-import { buildPiece, crossingKind, defaultConfig, gapsAt, gapsFor, mmPerUnit, slotOf, slotRing, type Ctx } from '../../viewer/src/geom/piece';
+import { buildPiece, crossingKind, defaultConfig, edgeOrbit, fingerCount, gapsAt, gapsFor, mmPerUnit, slotOf, slotRing, type Ctx } from '../../viewer/src/geom/piece';
 import { pieceSVG } from '../../viewer/src/geom/svg';
 import { defaultDesign } from '../../viewer/src/store';
-import type { BridgeStyle, ExactSurface, PieceConfig, Poly } from '../../viewer/src/types';
+import type { BridgeStyle, EdgeChoice, ExactSurface, PieceConfig, Poly } from '../../viewer/src/types';
 
 const data: Poly[] = JSON.parse(readFileSync(new URL('../../viewer/public/data.json', import.meta.url), 'utf8'));
 const poly = (name: string) => data.find(p => p.name === name)!;
@@ -172,3 +172,37 @@ test('I-2 with an open centre: the star points become pinches and most of the co
 // every gap, reach and symmetry group tried so far leaves the points in several parts:
 // the notches for the neighbouring stars' bridges cut them apart
 test.todo('I-2 with an open centre: bridges that keep the five points in one piece');
+
+describe('edge treatments', () => {
+  const withEdges = (name: string, choice: EdgeChoice, exact: ExactSurface = 'middle') => {
+    const p = poly(name), D = p.designs[defaultDesign(p)], cfg = defaultConfig(p);
+    const reps = [...new Set(p.contacts.flatMap((c, i) => (c.kind === 'edge' ? [edgeOrbit(D, i).rep] : [])))];
+    cfg.edges = Object.fromEntries(reps.map(r => [r, choice]));
+    const ctx: Ctx = { p, D, cfg, gaps: gapsFor(p), sheet: { ...SHEET200, exact } };
+    const piece = buildPiece(ctx);
+    return { piece, coll: computeCollisions(ctx, piece) };
+  };
+
+  test('finger counts respect the symmetry rule', () => {
+    expect(fingerCount(100, 9, true)).toBe(12);    // 11 rounded up to even
+    expect(fingerCount(100, 9, false)).toBe(11);   // odd: the same lines own both ends
+    expect(fingerCount(100, 10, false)).toBe(11);
+    expect(fingerCount(100, 9, true, 5)).toBe(6);
+    expect(fingerCount(5, 9, true)).toBe(2);
+  });
+
+  for (const [name, choice] of [['C-1', { mode: 'trim' }], ['C-1', { mode: 'fingers' }], ['sC-5.1', { mode: 'trim' }]] as [string, EdgeChoice][]) {
+    test(`${choice.mode} on ${name} removes the edge overlap and keeps one piece`, () => {
+      const before = withEdges(name, { mode: 'overlap' }).coll, { piece, coll } = withEdges(name, choice);
+      expect(before.seam + before.sharp).toBeGreaterThan(300);
+      expect(coll.seam + coll.sharp).toBeLessThan(10);
+      expect(coll.clash).toBeLessThan(1);
+      expect(piece.mp).toHaveLength(1);
+    });
+  }
+
+  test('butt leaves self-partnered edges alone: neither piece can run past the other', () => {
+    // every edge of the cube is swapped onto itself by a half-turn
+    expect(withEdges('C-1', { mode: 'butt' }).coll.sharp).toBeCloseTo(withEdges('C-1', { mode: 'overlap' }).coll.sharp, 0);
+  });
+});

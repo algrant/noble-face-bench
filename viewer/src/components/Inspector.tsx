@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
 import { endText, fmt, partnerNote, pieceSymText, repeatNote, slotWidth, verdict } from '../geom/joints';
-import { crossingKind, gapsFor, mmPerUnit, slotOf } from '../geom/piece';
+import { edgeOverlap, sheetSpan } from '../geom/edges';
+import { crossingKind, edgeOrbit, fingerCount, gapsFor, mmPerUnit, slotOf } from '../geom/piece';
 import { pieceSVG } from '../geom/svg';
 import { useStore } from '../store';
 import { usePiece } from '../usePiece';
-import type { BridgeStyle, ExactSurface, FaceFill } from '../types';
+import type { BridgeStyle, EdgeChoice, ExactSurface, FaceFill } from '../types';
 
 /** Which polyhedron is open, so it is always visible whatever the list is scrolled to. */
 export function PolyTitle() {
@@ -148,6 +149,7 @@ export function PieceCard() {
           </div>
         ))}
       </div>
+      <EdgeControls />
       <label className="field" htmlFor="clear">Slot clearance, mm
         <input id="clear" type="number" min="0" step="0.05" value={cfg.clear} onChange={e => { const v = +e.target.value || 0; updateConfig(c => ({ ...c, clear: v })); }} />
       </label>
@@ -243,5 +245,85 @@ export function Legend() {
         {KEY.map(([css, text]) => <div key={text}><b style={toStyle(css)} />{text}</div>)}
       </div>
     </section>
+  );
+}
+
+const MODES: [EdgeChoice['mode'], string][] = [['overlap', 'Overlap'], ['trim', 'Trim'], ['butt', 'Butt'], ['fingers', 'Fingers']];
+
+/** One row per kind of shared edge: how it is joined. */
+function EdgeControls() {
+  const { ctx, updateConfig } = usePiece(), { p, D, cfg, sheet } = ctx;
+  const setHover = useStore(s => s.setHover);
+  const m = mmPerUnit(sheet), t = sheet.thick / m, [zlo, zhi] = sheetSpan(sheet.exact ?? 'middle', t);
+  // group the shared edges into orbits: an edge, its copies and its partner
+  const orbits = new Map<number, { rep: number; self: boolean; lines: number[]; repLines: number[]; overlap: number; fold: number; len: number }>();
+  p.contacts.forEach((c, i) => {
+    if (c.kind !== 'edge') return;
+    const o = edgeOrbit(D, i), row = orbits.get(o.rep) ?? { rep: o.rep, self: o.self, lines: [], repLines: [], overlap: 0, fold: c.fold ?? 0, len: 0 };
+    row.lines.push(i);
+    if (o.isRep) row.repLines.push(i);
+    row.overlap = Math.max(row.overlap, edgeOverlap(ctx, i, zlo, zhi) * m);
+    row.len = Math.max(row.len, Math.hypot(c.b[0] - c.a[0], c.b[1] - c.a[1]) * m);
+    orbits.set(o.rep, row);
+  });
+  if (!orbits.size) return null;
+  const width = cfg.fingerWidth ?? 3 * sheet.thick;
+  const setChoice = (rep: number, change: Partial<EdgeChoice>) =>
+    updateConfig(c => { const edges = { ...(c.edges ?? {}) }; edges[rep] = { ...(edges[rep] ?? { mode: 'overlap' }), ...change }; return { ...c, edges }; });
+  const lineList = (ls: number[]) => ls.map(i => i + 1).join(', ');
+  return (
+    <div className="edges">
+      <div className="bhead"><b>Edges</b>
+        <label className="inline" htmlFor="fingerWidth">finger width, mm
+          <input id="fingerWidth" type="number" min="1" step="0.5" value={width}
+            onChange={e => { const v = +e.target.value || 3 * sheet.thick; updateConfig(c => ({ ...c, fingerWidth: v })); }} />
+        </label>
+      </div>
+      {[...orbits.values()].map(o => {
+        const ch = cfg.edges?.[o.rep] ?? { mode: 'overlap' as const };
+        const otherLines = o.lines.filter(i => !o.repLines.includes(i));
+        const n = fingerCount(o.len, width, o.self, ch.count);
+        return (
+          <div className="edge" key={o.rep} onMouseEnter={() => setHover(o.lines[0])} onMouseLeave={() => setHover(-1)}>
+            <div className="bhead">
+              <span>Lines {lineList(o.lines)}</span>
+              <span className="empty">fold {fmt(o.fold, 0)}° · overlap {fmt(o.overlap, 1)} mm</span>
+            </div>
+            <span className="seg" role="group" aria-label={`Joint for lines ${lineList(o.lines)}`}>
+              {MODES.map(([k, label]) => (
+                <button key={k} id={`edge-${o.rep}-${k}`} aria-pressed={ch.mode === k} disabled={k === 'butt' && o.self}
+                  title={k === 'butt' && o.self ? 'A half-turn swaps the two pieces along this edge, so neither can run past the other' : undefined}
+                  onClick={() => setChoice(o.rep, { mode: k })}>{label}</button>
+              ))}
+            </span>
+            {(ch.mode === 'butt' || ch.mode === 'fingers') && (
+              <div className="edgeopts">
+                {!o.self && (
+                  <span className="seg" role="group" aria-label={ch.mode === 'butt' ? 'Which lines run past' : 'Which lines own the end fingers'}>
+                    {(['rep', 'partner'] as const).map(r => (
+                      <button key={r} aria-pressed={(ch.runner ?? 'rep') === r} onClick={() => setChoice(o.rep, { runner: r })}>
+                        {ch.mode === 'butt' ? 'runs: ' : 'ends: '}{lineList(r === 'rep' ? o.repLines : otherLines)}
+                      </button>
+                    ))}
+                  </span>
+                )}
+                <span className="seg" role="group" aria-label="Tab shape">
+                  {(['outside', 'inside'] as const).map(sh => (
+                    <button key={sh} aria-pressed={(ch.shape ?? 'outside') === sh} onClick={() => setChoice(o.rep, { shape: sh })}>flush {sh}</button>
+                  ))}
+                </span>
+                {ch.mode === 'fingers' && (
+                  <label className="inline" htmlFor={`count-${o.rep}`}>fingers
+                    <input id={`count-${o.rep}`} type="number" min={o.self ? 2 : 1} step={2} value={n}
+                      onChange={e => setChoice(o.rep, { count: +e.target.value || undefined })} />
+                  </label>
+                )}
+              </div>
+            )}
+            {ch.mode === 'fingers' && <span className="empty">{o.self ? 'Even count: a half-turn swaps the pieces along this edge.' : 'Odd count: the same lines own both end fingers.'}</span>}
+          </div>
+        );
+      })}
+    </div>
   );
 }
