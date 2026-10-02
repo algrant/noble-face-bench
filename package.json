@@ -1,0 +1,24 @@
+{
+  "name": "noble-face-bench",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Laser-cut, identical-piece constructions from the noble polyhedra",
+  "type": "module",
+  "scripts": {
+    "postinstall": "node tools/vendor.mjs",
+    "setup": "bash tools/setup.sh",
+    "fetch-geometry": "bash tools/fetch_geometry.sh",
+    "build": ".venv/bin/python tools/build_data.py",
+    "serve": "node tools/serve.mjs",
+    "test": "npm run test:py && npm run test:js",
+    "test:py": ".venv/bin/python -m unittest discover -s tests -p 'test_*.py'",
+    "test:js": "node --test tests/*.test.mjs"
+  },
+  "dependencies": {
+    "polygon-clipping": "0.15.7",
+    "three": "0.160.0"
+  },
+  "devDependencies": {
+    "jsdom": "^24.1.3"
+  }
+}
