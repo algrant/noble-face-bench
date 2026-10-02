@@ -124,6 +124,19 @@ function WindowsEditor() {
         <b>Windows</b>{' '}<span className="empty">open up large areas, keeping a frame round the outline and every joint</span>
       </label>
       {w.on && (
+        <div className="field">
+          <span id="windowFromLabel">Follow</span>
+          <span className="seg" role="group" aria-labelledby="windowFromLabel">
+            {([['piece', 'Cut piece'], ['face', 'Original face']] as const).map(([k, label]) => (
+              <button key={k} id={`windowFrom-${k}`} aria-pressed={(w.from ?? 'piece') === k} onClick={() => set({ from: k })}>{label}</button>
+            ))}
+          </span>
+          <span className="empty">{(w.from ?? 'piece') === 'piece'
+            ? 'Windows trace the piece as cut, following every slot, bridge and finger.'
+            : 'Windows trace the polyhedron’s face, so its shape reads through; joints keep a strip of at least twice the sheet thickness.'}</span>
+        </div>
+      )}
+      {w.on && (
         <div className="params">
           <label htmlFor="windowBorder">Frame, mm<input id="windowBorder" type="number" min="1" step="0.5" value={w.border} onChange={e => set({ border: Math.max(1, +e.target.value || 1) })} /></label>
           <label htmlFor="windowRadius">Corner radius, mm<input id="windowRadius" type="number" min="0" step="0.5" value={w.radius} onChange={e => set({ radius: Math.max(0, +e.target.value || 0) })} /></label>

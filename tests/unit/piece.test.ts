@@ -5,7 +5,7 @@ import { computeCollisions, suggestRelief } from '../../viewer/src/geom/collisio
 import { applyFix, assess } from '../../viewer/src/geom/assess';
 import { inMP } from '../../viewer/src/geom/math';
 import { edgeOverlap, sheetSpan } from '../../viewer/src/geom/edges';
-import { differenceRegion, grow } from '../../viewer/src/geom/clip';
+import { differenceRegion, grow, union } from '../../viewer/src/geom/clip';
 import { ringArea } from '../../viewer/src/geom/math';
 import { holeRings, windowRegion, mortiseRings, needsMortise, buildPiece, crossingKind, defaultConfig, edgeOrbit, fingerCount, gapsAt, gapsFor, mmPerUnit, slotOf, slotRing, type Ctx } from '../../viewer/src/geom/piece';
 import { pieceSVG } from '../../viewer/src/geom/svg';
@@ -245,6 +245,22 @@ describe('decoration', () => {
       const after = buildPiece(ctx).mp;
       expect(after).toHaveLength(1);
       expect(area(after)).toBeLessThan(area(before) * 0.9);
+    });
+  }
+
+  for (const name of ['C-1', 'sC-5.1', 'I-2']) {
+    test(`windows following the original face in ${name} keep the piece whole and every joint framed`, () => {
+      const plain = ctxFor(name), before = buildPiece(plain).mp, m = mmPerUnit(SHEET), border = 6;
+      const ctx = { ...plain, cfg: { ...plain.cfg, windows: { on: true, border, radius: 6, from: 'face' as const } } };
+      const win = windowRegion(ctx, before);
+      expect(win.length).toBeGreaterThan(0);
+      // the strip left beside any cut is at least the minimum feature, 2 × thickness
+      const keep = Math.min(border, 2 * SHEET.thick);
+      expect(area(differenceRegion(grow(win, (keep * 0.98) / m), before)) * m * m).toBeLessThan(0.5);
+      // and the windows stay inside the face's own inset
+      const face = union([[...plain.p.face, plain.p.face[0]]], plain.cfg.fill === 'open');
+      expect(area(differenceRegion(grow(win, (border * 0.98) / m), face)) * m * m).toBeLessThan(0.5);
+      expect(buildPiece(ctx).mp).toHaveLength(1);
     });
   }
 

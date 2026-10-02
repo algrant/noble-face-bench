@@ -153,6 +153,9 @@ test('decorate: windows, then a hole placed with the Add hole tool, selected and
   await page.click('#nav-piece');
   await page.check('#windowsOn');
   await expect(page.locator('#pieceStatus')).toContainText('One piece');
+  await page.click('#windowFrom-face');
+  await expect(page.locator('#windowFrom-face')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('#pieceStatus')).toContainText('One piece');
   const box = (await page.locator('#face').boundingBox())!;
   // with the Select tool a click on the piece selects it rather than cutting a hole
   await page.mouse.click(box.x + box.width * 0.5, box.y + box.height * 0.5);

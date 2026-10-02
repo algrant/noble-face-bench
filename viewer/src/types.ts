@@ -167,5 +167,5 @@ export interface PieceConfig {
   /** radius for the next hole placed, mm */
   holeRadius?: number;
   /** windows cut out of the piece's interior, leaving a frame */
-  windows?: { on: boolean; border: number; radius: number };
+  windows?: { on: boolean; border: number; radius: number; /** inset the cut piece (default) or the original face outline */ from?: 'piece' | 'face' };
 }

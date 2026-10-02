@@ -1,7 +1,7 @@
 // The cut piece = face (non-zero fill) + bridges in the gaps beside each pinch
 // − halving slots − notches for other pieces' bridges. Every copy is placed by
 // the chosen symmetry group, so this one piece decides the whole model.
-import { difference, differenceRegion, grow, union } from './clip';
+import { difference, differenceRegion, grow, intersectRegion, union } from './clip';
 import type { BridgeStyle, Design, FaceFill, MultiPolygon, PieceConfig, Poly, Ring, Sheet, Vec2, Vec3 } from '../types';
 import { clearTrim, edgeSection, equalTrim, lineFrame, sheetSpan, swapSection, tabExtension, type EdgeSection } from './edges';
 import { cross, dot, inFace, inMP, isLeft, mul, ringArea } from './math';
@@ -433,6 +433,13 @@ export function windowRegion(ctx: Ctx, mp: MultiPolygon): MultiPolygon {
   if (!w?.on || !(w.border > 0)) return [];
   const m = mmPerUnit(ctx.sheet), border = w.border / m, radius = Math.max(0, w.radius) / m;
   let win = grow(mp, -border);
+  if (w.from === 'face') {
+    // follow the original face: inset its own outline by the frame, ignoring bridges,
+    // slots and edge work, and keep only a minimum-width strip (2 × thickness) clear
+    // of those so no joint is cut through
+    const keep = Math.min(border, 2 * ctx.sheet.thick / m);
+    win = intersectRegion(grow(union([close(ctx.p.face)], ctx.cfg.fill === 'open'), -border), grow(mp, -keep));
+  }
   if (radius > 0) win = grow(grow(win, -radius), radius);
   const minArea = (2 * border) ** 2;
   return win.filter(poly => ringArea(poly[0]) - poly.slice(1).reduce((s, h) => s + ringArea(h), 0) >= minArea);
