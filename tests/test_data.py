@@ -18,9 +18,8 @@ ROTATIONS = {"I", "O", "T"} | {f"{k}{n}" for k in "CD" for n in range(1, 13)}
 
 
 def load_data():
-    with open(os.path.join(ROOT, "viewer", "data.js")) as f:
-        text = f.read()
-    return json.loads(text[text.index("=") + 1:text.rindex(";")])
+    with open(os.path.join(ROOT, "viewer", "public", "data.json")) as f:
+        return json.load(f)
 
 
 class DataTest(unittest.TestCase):

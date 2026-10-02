@@ -1,4 +1,4 @@
-"""Build viewer/data.js from Hill's noble polyhedra library.
+"""Build viewer/public/data.json from Hill's noble polyhedra library.
 
 Every noble polyhedron is face-transitive, so a single canonical face (face 0)
 stands for every piece. For that face we compute, in its own 2D frame:
@@ -16,7 +16,7 @@ from symmetry import group_for, mkey, name as group_name
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LIB = os.path.join(ROOT, "third_party", "noble-tools-revised", "library")
-OUT = os.path.join(ROOT, "viewer", "data.js")
+OUT = os.path.join(ROOT, "viewer", "public", "data.json")
 EPS = 1e-7
 
 
@@ -377,10 +377,9 @@ def main():
             data.append(analyse(p))
         except Exception as e:
             print("skip", os.path.basename(p), e)
+    os.makedirs(os.path.dirname(OUT), exist_ok=True)
     with open(OUT, "w") as f:
-        f.write("window.NOBLE=")
         json.dump(data, f, separators=(",", ":"))
-        f.write(";\n")
     print(f"wrote {len(data)} polyhedra, {os.path.getsize(OUT)/1e6:.2f} MB")
 
 

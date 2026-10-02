@@ -1,0 +1,97 @@
+// Thickness check: sample this piece's sheet and ask, for every sample, whether
+// another copy of the piece (placed by the symmetry group) occupies it.
+import type { Vec2, Vec3 } from '../types';
+import { inMP, inRing, mul, mulT, segDist } from './math';
+import { filletRing, mmPerUnit, type Ctx, type Piece } from './piece';
+
+/** 0 collision · 1 edge fold · 2 crowded corner or pinch · 3 sharp edge */
+export type CellKind = 0 | 1 | 2 | 3;
+/** [x, y, kind, other piece] */
+export type Cell = [number, number, CellKind, number];
+
+export interface Collisions {
+  cells: Cell[];
+  /** sample spacing, model units */
+  step: number;
+  /** areas in mm² */
+  clash: number;
+  seam: number;
+  corner: number;
+  sharp: number;
+  /** pieces collided with (kind 0) */
+  pieces: number;
+  /** per pinch, per gap: how far a bridge can reach (fraction of maxL) before touching another piece */
+  free: number[][];
+}
+
+export function computeCollisions(ctx: Ctx, pc: Piece): Collisions {
+  const { p, D } = ctx, { c, u, v, n } = p.frame, t = pc.t, [x0, y0, x1, y1] = pc.bbox, m = mmPerUnit(ctx.sheet);
+  const step = Math.max(x1 - x0, y1 - y0) / 150;
+  const others = D.place.map((R, g) => (g ? { g, R, cg: mul(R, c), ng: mul(R, n) } : null)).filter(o => !!o);
+  // two sheets meeting at an edge with an angle φ between them overlap up to
+  // (t/2)/tan(φ/2) from it: a sliver when they open out, several mm when they fold back
+  const seams: Record<number, { a: Vec2; b: Vec2; sharp: boolean; w: number; notch: number }[]> = {};
+  for (const k of p.contacts) {
+    if (k.kind !== 'edge' || k.fold == null) continue;
+    (seams[k.g] ||= []).push({
+      a: k.a, b: k.b, sharp: k.fold < 90,
+      w: t / 2 / Math.tan(k.fold * Math.PI / 360) + step,
+      notch: t / 2 / Math.tan(k.theta * Math.PI / 360) + step,
+    });
+  }
+  // corners and pinches are where several pieces meet at one point: crowded by nature
+  const near = (q: Vec2, r: number) => p.face.some(V => Math.hypot(q[0] - V[0], q[1] - V[1]) < r) || p.crossings.some(X => Math.hypot(q[0] - X[0], q[1] - X[1]) < 0.75 * r);
+  // which other piece (if any) occupies point (x, y) of this piece's sheet
+  const probe = (x: number, y: number): number => {
+    for (const z of [-0.45 * t, 0, 0.45 * t]) {
+      const P: Vec3 = [c[0] + x * u[0] + y * v[0] + z * n[0], c[1] + x * u[1] + y * v[1] + z * n[1], c[2] + x * u[2] + y * v[2] + z * n[2]];
+      for (const o of others) {
+        const dz = (P[0] - o.cg[0]) * o.ng[0] + (P[1] - o.cg[1]) * o.ng[1] + (P[2] - o.cg[2]) * o.ng[2];
+        if (Math.abs(dz) >= t / 2) continue;
+        const Q = mulT(o.R, P), d = [Q[0] - c[0], Q[1] - c[1], Q[2] - c[2]];
+        if (inMP([d[0] * u[0] + d[1] * u[1] + d[2] * u[2], d[0] * v[0] + d[1] * v[1] + d[2] * v[2]], pc.mp)) return o.g;
+      }
+    }
+    return -1;
+  };
+  const seamKind = (q: Vec2, g: number): CellKind | 0 => {
+    const s = (seams[g] || []).find(s => segDist(q, s.a, s.b) < s.w);
+    return s ? (s.sharp ? 3 : 1) : 0;
+  };
+  const notchable = (q: Vec2, g: number) => (seams[g] || []).some(s => segDist(q, s.a, s.b) < s.notch);
+
+  const cells: Cell[] = [], touched = new Set<number>(), count = [0, 0, 0, 0];
+  for (let y = y0 + step / 2; y < y1; y += step) for (let x = x0 + step / 2; x < x1; x += step) {
+    if (!inMP([x, y], pc.mp)) continue;
+    const hit = probe(x, y);
+    if (hit < 0) continue;
+    const kind = (seamKind([x, y], hit) || (near([x, y], 2 * t) ? 2 : 0)) as CellKind;
+    cells.push([x, y, kind, hit]);
+    count[kind]++;
+    if (kind === 0) touched.add(hit);
+  }
+
+  // How far each gap's bridge can reach before it runs into another piece: sample
+  // the largest bridge; a point at distance r along a ray whose bridge boundary is
+  // at R is first covered at reach r / R. Hits beside a shared edge are handled by notches.
+  const free = p.crossings.map((X, k) => ctx.gaps[k].map((g, j) => {
+    const ring = filletRing(ctx, k, j, 1);
+    if (!ring) return 1;
+    let lim = 1;
+    for (let ri = 0; ri <= 40; ri++) {
+      const phi = g.a1 + 0.02 * g.alpha + 0.96 * g.alpha * ri / 40, dir = [Math.cos(phi), Math.sin(phi)];
+      let R = 0;
+      for (let s = 0; s <= 1.0001; s += 0.01) if (inRing([X[0] + dir[0] * s * g.maxL * 1.5, X[1] + dir[1] * s * g.maxL * 1.5], ring)) R = s * g.maxL * 1.5;
+      for (let si = 1; si <= 30; si++) {
+        const r = R * si / 30;
+        if (r < 1.5 * t || r / R >= lim) continue;
+        const q: Vec2 = [X[0] + dir[0] * r, X[1] + dir[1] * r], hit = probe(q[0], q[1]);
+        if (hit >= 0 && !notchable(q, hit)) { lim = r / R; break; }
+      }
+    }
+    return lim;
+  }));
+
+  const a = (step * m) ** 2;
+  return { cells, step, clash: count[0] * a, seam: count[1] * a, corner: count[2] * a, sharp: count[3] * a, pieces: touched.size, free };
+}

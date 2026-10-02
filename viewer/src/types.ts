@@ -1,0 +1,92 @@
+// Shapes of viewer/public/data.json, written by tools/build_data.py.
+// All 2D coordinates are in the canonical face's own frame, in model units
+// (circumradius 1); multiply by mmPerUnit(sheet) for millimetres.
+
+export type Vec2 = [number, number];
+export type Vec3 = [number, number, number];
+export type Ring = Vec2[];
+export type Polygon = Ring[];
+export type MultiPolygon = Polygon[];
+
+/** Whether each piece's material stops at this end of a contact line. */
+export interface End { F: boolean; G: boolean }
+
+export type ContactKind = 'cross' | 'edge' | 'rim';
+
+/** Where another piece (face g) meets the canonical piece. */
+export interface Contact {
+  g: number;
+  a: Vec2;
+  b: Vec2;
+  /** acute angle between the two planes, degrees */
+  theta: number;
+  kind: ContactKind;
+  /** for shared edges: angle between the two pieces' material, degrees (< 90 folds back) */
+  fold: number | null;
+  ends: [End, End];
+}
+
+/** Where another face's plane crosses the canonical face. */
+export interface Chord { g: number; a: Vec2; b: Vec2 }
+
+/** Joint bookkeeping when the cut pattern only has to respect one symmetry subgroup. */
+export interface Design {
+  name: string;
+  order: number;
+  pieceSym: string;
+  flipped: number;
+  cutTypes: number;
+  crossTypes: number;
+  clashes: number;
+  cls: number[];
+  partner: (number | null)[];
+  flip: (boolean | null)[];
+  mirror: boolean[];
+  /** default slot start per contact: 0 = end A, 1 = end B */
+  slot: (0 | 1 | null)[];
+  slotConflicts: number;
+  seed: (number | null)[];
+  srev: (0 | 1 | null)[];
+  splitFixed: number[];
+  conflictSeeds: number[];
+  slotFree: boolean[];
+  /** row-major 3x3 placing the canonical piece at each face */
+  place: number[][];
+}
+
+export interface Frame { c: Vec3; u: Vec3; v: Vec3; n: Vec3 }
+
+export interface Poly {
+  name: string;
+  dof: number;
+  family: string;
+  sides: number;
+  nfaces: number;
+  nverts: number;
+  group: string;
+  frame: Frame;
+  designs: Design[];
+  face: Vec2[];
+  crossings: Vec2[];
+  chords: Chord[];
+  contacts: Contact[];
+  V: Vec3[];
+  F: number[][];
+}
+
+export interface Sheet { diam: number; thick: number }
+
+export type BridgeStyle = 'curve' | 'straight';
+
+export interface SlotChoice { flip?: boolean; u?: number }
+
+/** Everything the user decides about a piece; stored per polyhedron and design. */
+export interface PieceConfig {
+  /** reach per pinch per gap, as a fraction of the shorter edge beside the gap */
+  bridges: number[][];
+  styles: BridgeStyle[][];
+  /** per slot orbit (keyed by seed contact) */
+  slots: Record<number, SlotChoice>;
+  /** slot clearance, mm */
+  clear: number;
+}

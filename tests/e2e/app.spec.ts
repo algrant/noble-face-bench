@@ -1,0 +1,76 @@
+// The app in real Chrome (with WebGL), against the Vite dev server.
+import { expect, test, type Page } from '@playwright/test';
+
+type Store = { getState(): Record<string, unknown> & { setPin(i: number): void; setHover(i: number): void; data: { name: string; contacts: { kind: string }[] }[]; name: string } };
+const state = (page: Page) => page.evaluate(() => (window as unknown as { __nfb: { store: Store } }).__nfb.store.getState());
+
+test.beforeEach(async ({ page }) => {
+  await page.goto('/');
+  await page.evaluate(() => localStorage.clear());
+});
+
+async function open(page: Page, name: string) {
+  await page.goto(`/#${name}`);
+  await expect(page.locator('.item[aria-current="true"]')).toContainText(name);
+}
+
+test('loads every polyhedron without console errors', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
+  page.on('pageerror', e => errors.push(e.message));
+  await open(page, 'sC-5.1');
+  await expect(page.locator('.list .item')).toHaveCount(148);
+  expect(errors).toEqual([]);
+});
+
+test('crossing filter narrows the list', async ({ page }) => {
+  await open(page, 'sC-5.1');
+  await page.fill('#xmax', '5');
+  const names = await page.locator('.list .item > span:first-child').allInnerTexts();
+  expect(names.map(n => n.split(/\s/)[0])).toEqual(expect.arrayContaining(['sC-5.1', 'I-2']));
+  expect(names.join(' ')).not.toContain('ID-1');
+});
+
+test('piece checks update in place without moving the controls', async ({ page }) => {
+  await open(page, 'sC-5.1');
+  await page.click('#s3');
+  const status = page.locator('.canvas-wrap #pieceStatus');
+  await expect(status).toContainText('One piece');
+  await expect(status).toContainText('No collisions');
+  const card = page.locator('#pieceCard'), before = await card.boundingBox();
+  await page.locator('#reach-0-0').fill('0.6');
+  await expect(status).toContainText('No collisions');
+  expect(await card.boundingBox()).toEqual(before);
+});
+
+test('in the piece step, hovering does not replace the slot controls', async ({ page }) => {
+  await open(page, 'sC-5.1');
+  await page.click('#s3');
+  const s = await state(page), p = s.data.find(q => q.name === s.name)!;
+  const [a, b] = p.contacts.flatMap((c, i) => (c.kind === 'cross' ? [i] : []));
+  await page.evaluate(([a, b]) => {
+    const st = (window as unknown as { __nfb: { store: Store } }).__nfb.store.getState();
+    st.setPin(a); st.setHover(b);
+  }, [a, b]);
+  await expect(page.locator('#selBody')).toContainText(`Line${a + 1} of`);
+  await expect(page.locator('#selBody .slotctl')).toBeVisible();
+});
+
+test('solid 3D view draws the pieces', async ({ page }) => {
+  await open(page, 'sC-6.1');
+  await page.click('#solidBtn');
+  await expect(page.locator('.solidnote')).toContainText('24 identical pieces');
+  await page.waitForTimeout(500);
+  // count distinct colours in the WebGL canvas: a blank render has one or two
+  const colours = await page.evaluate(() => {
+    const src = document.querySelector('#solid canvas') as HTMLCanvasElement;
+    const c = document.createElement('canvas'); c.width = 120; c.height = 90;
+    const g = c.getContext('2d')!; g.drawImage(src, 0, 0, 120, 90);
+    const d = g.getImageData(0, 0, 120, 90).data, seen = new Set<number>();
+    for (let i = 0; i < d.length; i += 4) seen.add((d[i] >> 3) << 10 | (d[i + 1] >> 3) << 5 | d[i + 2] >> 3);
+    return seen.size;
+  });
+  expect(colours).toBeGreaterThan(40);
+  await page.click('#solidBtn');
+  await expect(page.locator('#face')).toBeVisible();
+});

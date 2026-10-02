@@ -3,7 +3,9 @@ node_modules/
 __pycache__/
 *.pyc
 .DS_Store
+dist/
+test-results/
+playwright-report/
 # fetched (GPL-3.0, see tools/fetch_geometry.sh) and generated files
 third_party/
-viewer/data.js
-viewer/vendor/
+viewer/public/data.json

@@ -16,23 +16,27 @@ against every copy and exports an SVG for the laser cutter.
 ## Setup
 
 ```sh
-npm install        # polygon-clipping (vendored into viewer/vendor) and jsdom for tests
-npm run setup      # fetches the geometry, creates .venv, builds viewer/data.js
-npm run serve      # http://localhost:8000
-npm test           # Python data invariants + viewer tests in jsdom
+npm install        # Vite, React, three.js / react-three-fiber, Vitest, Playwright
+npm run setup      # fetches the geometry, creates .venv, writes viewer/public/data.json
+npm run dev        # http://localhost:5173
+npm test           # Python data checks + Vitest geometry tests + Playwright in Chrome
 ```
 
-`npm run build` regenerates `viewer/data.js` after changing `tools/build_data.py`.
+`npm run data` regenerates `viewer/public/data.json` after changing `tools/build_data.py`.
+`npm run build` type-checks and writes a static site to `dist/`.
+The browser tests use your installed Google Chrome (real WebGL), so no browser download is needed.
 
 ## Layout
 
 | Path | |
 |---|---|
-| `tools/build_data.py` | Analyses one face of each polyhedron: contacts, partner lines, symmetry designs, slot orbits, placements. Writes `viewer/data.js`. |
+| `tools/build_data.py` | Analyses one face of each polyhedron: contacts (split where the fold between pieces changes), partner lines, symmetry designs, slot orbits, placements. |
 | `tools/symmetry.py` | Point groups: subgroup enumeration, conjugacy, Schoenflies names. |
-| `viewer/index.html` | Markup and styles. Written without a document skeleton for the claude.ai publisher; `tools/serve.mjs` adds the doctype locally. |
-| `viewer/app.js` | The viewer: catalogue, joint reasoning, 2D face, 3D view, piece designer. |
-| `tests/` | `test_data.py` (unittest) and `viewer.test.mjs` (node:test + jsdom). |
+| `viewer/src/types.ts` | The shape of `data.json` and of a piece design. |
+| `viewer/src/geom/` | Pure geometry, no DOM: bridges, slots, notches and the cut piece (`piece.ts`), the thickness check (`collisions.ts`), SVG export, joint reasoning. |
+| `viewer/src/store.ts` | App state (zustand); sheet, filters and per-piece designs persist to localStorage. |
+| `viewer/src/components/` | React UI: catalogue, 2D face canvas, solid 3D view (react-three-fiber), inspector cards. |
+| `tests/` | `test_data.py` (unittest), `unit/` (Vitest), `e2e/` (Playwright). |
 
 The geometry library is GPL-3.0; it is fetched by `tools/fetch_geometry.sh` rather
-than committed, and `viewer/data.js` is generated from it.
+than committed, and `viewer/public/data.json` is generated from it.
