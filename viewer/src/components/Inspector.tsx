@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { endText, fmt, partnerNote, pieceSymText, repeatNote, slotWidth, verdict } from '../geom/joints';
 import { edgeOverlap, sheetSpan } from '../geom/edges';
 import { crossingKind, edgeOrbit, fingerCount, gapsFor, mmPerUnit, slotOf } from '../geom/piece';
+import { suggestRelief } from '../geom/collisions';
 import { pieceSVG } from '../geom/svg';
 import { useStore } from '../store';
 import { usePiece } from '../usePiece';
@@ -122,6 +123,15 @@ export function PieceCard() {
               <b>{crossingKind(gaps[k]) === 'pinch' ? 'Pinch' : 'Inner corner'} {k + 1}</b>
               <span className="empty">{crossingKind(gaps[k]) === 'pinch' ? 'lobes meet only here: bridge one gap' : 'material on three sides: fill optional'}</span>
             </div>
+            <label className="chk" htmlFor={`relief-${k}`}>
+              <input type="checkbox" id={`relief-${k}`} checked={(cfg.reliefs?.[k] ?? 0) > 0}
+                onChange={e => {
+                  // switching on starts at the suggested size: enough to clear the crowding measured around the point
+                  const on = e.target.checked, v = on ? Math.max(coll ? suggestRelief(ctx, coll, k) : 0, ctx.sheet.thick) : 0;
+                  updateConfig(c => { const r = [...(c.reliefs ?? [])]; r[k] = v; return { ...c, reliefs: r }; });
+                }} />
+              Relief around the point (lower handle)
+            </label>
             {gaps[k].map((g, j) => {
               const reach = cfg.bridges[k][j], lim = coll?.free[k]?.[j];
               const style = cfg.styles[k]?.[j] ?? 'curve';
@@ -137,9 +147,17 @@ export function PieceCard() {
                       ))}
                     </span>
                   </div>
-                  <input type="range" id={`reach-${k}-${j}`} min="0" max="1" step="0.01" value={reach}
-                    onChange={e => { const v = +e.target.value; updateConfig(c => { c.bridges[k][j] = v; return c; }); }} />
+                  <div className="range2">
+                    {(cfg.reliefs?.[k] ?? 0) > 0 && (
+                      <input type="range" id={`relief-${k}-${j}`} aria-label={`Relief around point ${k + 1}`} min="0" max="1" step="0.005"
+                        value={Math.min(1, (cfg.reliefs?.[k] ?? 0) / (g.maxL * m))}
+                        onChange={e => { const v = Math.max(0.005, +e.target.value) * g.maxL * m; updateConfig(c => { const r = [...(c.reliefs ?? [])]; r[k] = Math.round(v * 10) / 10; return { ...c, reliefs: r }; }); }} />
+                    )}
+                    <input type="range" id={`reach-${k}-${j}`} aria-label={`Bridge reach, gap ${j + 1}`} min="0" max="1" step="0.01" value={reach}
+                      onChange={e => { const v = +e.target.value; updateConfig(c => { c.bridges[k][j] = v; return c; }); }} />
+                  </div>
                   <output className={`reach${lim != null && reach > lim + 1e-6 ? ' over' : ''}`} id={`reachOut-${k}-${j}`} htmlFor={`reach-${k}-${j}`}>
+                    {(cfg.reliefs?.[k] ?? 0) > 0 ? `relief ${fmt(cfg.reliefs![k], 1)} mm · ` : ''}
                     {reach > 0 ? `reach ${fmt(reach * g.maxL * m)} mm` : 'no bridge'}
                     {lim == null ? '' : lim >= 1 ? ' · clear all the way' : ` · clear to ${fmt(lim * g.maxL * m)} mm`}
                   </output>

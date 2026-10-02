@@ -2,7 +2,7 @@
 // − halving slots − notches for other pieces' bridges. Every copy is placed by
 // the chosen symmetry group, so this one piece decides the whole model.
 import { difference, differenceRegion, grow, union } from './clip';
-import type { Design, FaceFill, MultiPolygon, PieceConfig, Poly, Ring, Sheet, Vec2, Vec3 } from '../types';
+import type { BridgeStyle, Design, FaceFill, MultiPolygon, PieceConfig, Poly, Ring, Sheet, Vec2, Vec3 } from '../types';
 import { clearTrim, edgeSection, equalTrim, lineFrame, sheetSpan, swapSection, tabExtension, type EdgeSection } from './edges';
 import { cross, dot, inFace, inMP, isLeft, mul, ringArea } from './math';
 
@@ -25,7 +25,8 @@ export const mmPerUnit = (sheet: Sheet) => Math.max(1, sheet.diam || 200) / 2;
 const close = (r: Ring): Ring => [...r, r[0]];
 
 /** Empty wedges beside a pinch, between the edges that pass through it. */
-export function gapsAt(face: Vec2[], X: Vec2, fill: FaceFill = 'filled'): Gap[] {
+/** The edges leaving a self-crossing point, as rays sorted by angle. */
+export function raysAt(face: Vec2[], X: Vec2): { ang: number; len: number }[] {
   const rays: { ang: number; len: number }[] = [];
   for (let i = 0; i < face.length; i++) {
     const a = face[i], b = face[(i + 1) % face.length], L2 = (b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2;
@@ -34,7 +35,11 @@ export function gapsAt(face: Vec2[], X: Vec2, fill: FaceFill = 'filled'): Gap[] 
     for (const [q, ok] of [[a, t > 1e-6], [b, t < 1 - 1e-6]] as const)
       if (ok) rays.push({ ang: Math.atan2(q[1] - X[1], q[0] - X[0]), len: Math.hypot(q[0] - X[0], q[1] - X[1]) });
   }
-  rays.sort((r, s) => r.ang - s.ang);
+  return rays.sort((r, s) => r.ang - s.ang);
+}
+
+export function gapsAt(face: Vec2[], X: Vec2, fill: FaceFill = 'filled'): Gap[] {
+  const rays = raysAt(face, X);
   const gaps: Gap[] = [];
   rays.forEach((r1, i) => {
     const r2 = rays[(i + 1) % rays.length];
@@ -102,6 +107,55 @@ export function filletRing(ctx: Ctx, k: number, j: number, reach: number): Ring 
   for (let i = 1; i < 32; i++) { const a = s + de * i / 32; ring.push([C[0] + rho * Math.cos(a), C[1] + rho * Math.sin(a)]); }
   ring.push(T2, out(g.a2 + tuck, L * 0.98), X);
   return ring;
+}
+
+/**
+ * The region between X and a boundary across the sector a1 → a2 (less than a half
+ * turn), meeting each ray at distance L: a straight line, or the fillet arc
+ * tangent to both rays, the same paths a bridge uses.
+ */
+function sectorRing(X: Vec2, a1: number, a2: number, L: number, style: BridgeStyle): Ring {
+  const out = (a: number, r: number): Vec2 => [X[0] + r * Math.cos(a), X[1] + r * Math.sin(a)];
+  const alpha = a2 - a1, T1 = out(a1, L), T2 = out(a2, L);
+  if (style === 'straight' || alpha > Math.PI - 1e-3) return [X, T1, T2, X];
+  const h = alpha / 2, rho = L * Math.tan(h), d = rho / Math.sin(h), mid = (a1 + a2) / 2;
+  const C: Vec2 = [X[0] + d * Math.cos(mid), X[1] + d * Math.sin(mid)];
+  const s = Math.atan2(T1[1] - C[1], T1[0] - C[0]);
+  let de = Math.atan2(T2[1] - C[1], T2[0] - C[0]) - s;
+  while (de <= -Math.PI) de += 2 * Math.PI;
+  while (de > Math.PI) de -= 2 * Math.PI;
+  const ring: Ring = [X, T1];
+  for (let i = 1; i < 24; i++) { const a = s + de * i / 24; ring.push([C[0] + rho * Math.cos(a), C[1] + rho * Math.sin(a)]); }
+  ring.push(T2, X);
+  return ring;
+}
+
+/**
+ * Relief around a self-crossing point, where several pieces meet: the material
+ * within the given distance of the point along every edge through it is cut away,
+ * bounded by the same kind of path as the bridge (straight or curved). The bridge
+ * then runs as a band from the relief out to its reach.
+ */
+export function reliefRings(ctx: Ctx): Ring[] {
+  const m = mmPerUnit(ctx.sheet);
+  return ctx.p.crossings.flatMap((X, k) => {
+    const r = (ctx.cfg.reliefs?.[k] ?? 0) / m;
+    if (r <= 0) return [];
+    const rays = raysAt(ctx.p.face, X);
+    if (rays.length < 2) return [];
+    const bridged = (ctx.cfg.bridges[k] ?? []).findIndex(v => v > 0);
+    const style = ctx.cfg.styles[k]?.[bridged >= 0 ? bridged : 0] ?? 'curve';
+    const rings: Ring[] = [];
+    rays.forEach((r1, i) => {
+      const r2 = rays[(i + 1) % rays.length];
+      let a1 = r1.ang, a2 = r2.ang + (i === rays.length - 1 ? 2 * Math.PI : 0);
+      const L = Math.min(r, 0.95 * Math.min(r1.len, r2.len));
+      // split anything a half turn or wider at its bisector
+      const parts = a2 - a1 >= Math.PI - 1e-3 ? [[a1, (a1 + a2) / 2], [(a1 + a2) / 2, a2]] : [[a1, a2]];
+      for ([a1, a2] of parts) rings.push(sectorRing(X, a1, a2, L, style));
+    });
+    return rings;
+  });
 }
 
 export const bridgeRings = (ctx: Ctx) =>
@@ -277,6 +331,7 @@ export function buildPiece(ctx: Ctx): Piece {
     const cuts = [
       ...ctx.p.contacts.map((_, i) => slotRing(ctx, i, t, clear, solid)).filter((r): r is Ring => !!r),
       ...notchRings(ctx, t, clear),
+      ...reliefRings(ctx),
     ];
     mp = difference(solid, cuts);
     // Edge trims and finger gaps keep clear of bridges: a bridge attaches to its

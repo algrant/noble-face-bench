@@ -95,3 +95,14 @@ test('choosing fingers for an edge type cuts fingers and updates the checks', as
   await expect(status).toContainText('One piece');
   await expect(page.locator('.edge').first()).toContainText('Even count');
 });
+
+test('relief: switching it on adds a lower handle on the bridge slider', async ({ page }) => {
+  await open(page, 'sC-5.1');
+  await page.click('#s3');
+  await expect(page.locator('#pieceStatus')).toContainText('No collisions');
+  await expect(page.locator('#relief-0-0')).toHaveCount(0);
+  await page.check('#relief-0');
+  await expect(page.locator('#relief-0-0')).toBeVisible();
+  await expect(page.locator('#reachOut-0-0')).toContainText(/relief [\d.]+ mm/);
+  await expect(page.locator('#pieceStatus')).toContainText('One piece');
+});

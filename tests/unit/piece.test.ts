@@ -1,7 +1,7 @@
 // Geometry of the cut piece, on the real data, without a browser.
 import { readFileSync } from 'node:fs';
 import { describe, expect, test } from 'vitest';
-import { computeCollisions } from '../../viewer/src/geom/collisions';
+import { computeCollisions, suggestRelief } from '../../viewer/src/geom/collisions';
 import { inMP } from '../../viewer/src/geom/math';
 import { edgeOverlap, sheetSpan } from '../../viewer/src/geom/edges';
 import { buildPiece, crossingKind, defaultConfig, edgeOrbit, fingerCount, gapsAt, gapsFor, mmPerUnit, slotOf, slotRing, type Ctx } from '../../viewer/src/geom/piece';
@@ -209,4 +209,19 @@ describe('edge treatments', () => {
     // every edge of the cube is swapped onto itself by a half-turn
     expect(withEdges('C-1', { mode: 'butt' }).coll.sharp).toBeCloseTo(withEdges('C-1', { mode: 'overlap' }).coll.sharp, 0);
   });
+});
+
+describe('relief around a pinch', () => {
+  for (const style of ['curve', 'straight'] as const) {
+    test(`the suggested ${style} relief clears the crowding at sC-5.1's pinch and keeps one piece`, () => {
+      const ctx = ctxFor('sC-5.1', { style }), base = buildPiece(ctx), coll = computeCollisions(ctx, base), m = mmPerUnit(SHEET);
+      const X = ctx.p.crossings[0], crowded = (c: typeof coll) => c.cells.filter(([x, y, k]) => k !== 1 && k !== 3 && Math.hypot(x - X[0], y - X[1]) < 12 / m).length;
+      expect(crowded(coll)).toBeGreaterThan(0);
+      const r = suggestRelief(ctx, coll, 0);
+      expect(r).toBeGreaterThan(0);
+      const relieved = { ...ctx, cfg: { ...ctx.cfg, reliefs: [r] } }, piece = buildPiece(relieved);
+      expect(piece.mp).toHaveLength(1);
+      expect(crowded(computeCollisions(relieved, piece))).toBe(0);
+    });
+  }
 });

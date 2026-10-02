@@ -3,7 +3,7 @@
 import type { Vec2, Vec3 } from '../types';
 import { inMP, inRing, mul, mulT, segDist } from './math';
 import { edgeOverlap, sheetSpan } from './edges';
-import { filletRing, mmPerUnit, type Ctx, type Piece } from './piece';
+import { filletRing, mmPerUnit, reliefRings, type Ctx, type Piece } from './piece';
 
 /** 0 collision · 1 thin edge seam (< 1 mm) · 2 crowded corner or pinch · 3 edge overlap (≥ 1 mm) */
 export type CellKind = 0 | 1 | 2 | 3;
@@ -23,6 +23,34 @@ export interface Collisions {
   pieces: number;
   /** per pinch, per gap: how far a bridge can reach (fraction of maxL) before touching another piece */
   free: number[][];
+}
+
+/**
+ * Smallest relief (mm, measured along the edges) at self-crossing point k whose
+ * shape covers the crowding found close around it: real collisions and pinch
+ * crowding within four sheet thicknesses, and edge overlap within two. Longer runs
+ * of edge overlap are left to the edge treatments. Capped below the bridges'
+ * reach at this point, so a bridge still joins the lobes.
+ */
+export function suggestRelief(ctx: Ctx, coll: Collisions, k: number): number {
+  const m = mmPerUnit(ctx.sheet), X = ctx.p.crossings[k], t = ctx.sheet.thick / m;
+  const near = coll.cells.filter(([x, y, kind]) => {
+    const d = Math.hypot(x - X[0], y - X[1]);
+    return kind === 0 || kind === 2 ? d < 4 * t : kind === 3 ? d < 2 * t : false;
+  });
+  if (!near.length) return 0;
+  // the relief scales about the point: binary-search the size that covers every crowded sample
+  const covers = (rMm: number) => {
+    const rings = reliefRings({ ...ctx, cfg: { ...ctx.cfg, reliefs: ctx.p.crossings.map((_, i) => (i === k ? rMm : 0)) } });
+    return near.every(([x, y]) => rings.some(r => inRing([x, y], r)));
+  };
+  let lo = 0, hi = 12 * ctx.sheet.thick;
+  if (!covers(hi)) return 0;
+  for (let i = 0; i < 24; i++) { const mid = (lo + hi) / 2; if (covers(mid)) hi = mid; else lo = mid; }
+  let r = hi + coll.step * m;
+  const bridged = (ctx.cfg.bridges[k] ?? []).map((f, j) => f * (ctx.gaps[k]?.[j]?.maxL ?? 0) * m).filter(L => L > 0);
+  if (bridged.length) r = Math.min(r, 0.7 * Math.max(...bridged));
+  return Math.ceil(r * 2) / 2;   // round up to 0.5 mm
 }
 
 export function computeCollisions(ctx: Ctx, pc: Piece): Collisions {

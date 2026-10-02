@@ -122,4 +122,6 @@ export interface PieceConfig {
   edges?: Record<number, EdgeChoice>;
   /** target finger width, mm (default 3 × sheet thickness) */
   fingerWidth?: number;
+  /** relief hole radius at each self-crossing point, mm (0 or missing: none) */
+  reliefs?: number[];
 }
