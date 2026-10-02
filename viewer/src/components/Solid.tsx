@@ -156,14 +156,14 @@ export function MiniView() {
   // the raw face as simple polygons (non-zero fill), or the cut piece in the Piece step
   const fill = ctx.cfg.fill ?? 'filled';
   const faceMP = useMemo<MultiPolygon>(() => union([[...p.face, p.face[0]]], fill === 'open'), [p, fill]);
-  const mp = stage === 3 ? piece.mp : faceMP;
+  const mp = stage >= 3 ? piece.mp : faceMP;
   const colorOf = useMemo(() => (g: number) => (g === 0 ? C.accent : g === hiFace ? C['accent-2'] : C.sheet), [C, hiFace]);
   const line = sel >= 0 && p.contacts[sel] ? [lift(p.frame, p.contacts[sel].a), lift(p.frame, p.contacts[sel].b)] : null;
   return (
     <Canvas gl={{ antialias: true }} camera={{ fov: 30 }}>
       <hemisphereLight args={[0xffffff, 0x404840, 1.4]} />
       <CameraLight />
-      <PieceSet key={stage === 3 ? 'cut' : 'face'} mp={mp} m={1} t={0} colorOf={colorOf} xray={false} opacity={0.6} edgeColor={C.fg} />
+      <PieceSet key={stage >= 3 ? 'cut' : 'face'} mp={mp} m={1} t={0} colorOf={colorOf} xray={false} opacity={0.6} edgeColor={C.fg} />
       {line && <Line points={line} color={C.cut} lineWidth={3} />}
       <OrbitControls makeDefault enablePan={false} enableZoom={false} />
       <FrameCamera normal={p.frame.n} target={[0, 0, 0]} dist={4.2} signal={0} />

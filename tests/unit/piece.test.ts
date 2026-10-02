@@ -4,7 +4,9 @@ import { describe, expect, test } from 'vitest';
 import { computeCollisions, suggestRelief } from '../../viewer/src/geom/collisions';
 import { inMP } from '../../viewer/src/geom/math';
 import { edgeOverlap, sheetSpan } from '../../viewer/src/geom/edges';
-import { buildPiece, crossingKind, defaultConfig, edgeOrbit, fingerCount, gapsAt, gapsFor, mmPerUnit, slotOf, slotRing, type Ctx } from '../../viewer/src/geom/piece';
+import { differenceRegion, grow } from '../../viewer/src/geom/clip';
+import { ringArea } from '../../viewer/src/geom/math';
+import { holeRings, windowRegion, buildPiece, crossingKind, defaultConfig, edgeOrbit, fingerCount, gapsAt, gapsFor, mmPerUnit, slotOf, slotRing, type Ctx } from '../../viewer/src/geom/piece';
 import { pieceSVG } from '../../viewer/src/geom/svg';
 import { defaultDesign } from '../../viewer/src/store';
 import type { BridgeStyle, EdgeChoice, ExactSurface, PieceConfig, Poly } from '../../viewer/src/types';
@@ -224,4 +226,32 @@ describe('relief around a pinch', () => {
       expect(crowded(computeCollisions(relieved, piece))).toBe(0);
     });
   }
+});
+
+describe('decoration', () => {
+  const area = (mp: { length: number } & Array<Array<Array<[number, number]>>>) =>
+    mp.reduce((s, poly) => s + ringArea(poly[0]) - poly.slice(1).reduce((a, h) => a + ringArea(h), 0), 0);
+
+  for (const name of ['C-1', 'sC-5.1', 'I-2']) {
+    test(`windows in ${name} keep a full frame round the outline and every joint`, () => {
+      const plain = ctxFor(name), before = buildPiece(plain).mp, m = mmPerUnit(SHEET), border = 6;
+      const ctx = { ...plain, cfg: { ...plain.cfg, windows: { on: true, border, radius: 6 } } };
+      const win = windowRegion(ctx, before);
+      expect(win.length).toBeGreaterThan(0);
+      // grown by just under the border, every window still lies inside the piece it was cut from
+      const spill = differenceRegion(grow(win, (border * 0.98) / m), before);
+      expect(area(spill) * m * m).toBeLessThan(0.5);
+      const after = buildPiece(ctx).mp;
+      expect(after).toHaveLength(1);
+      expect(area(after)).toBeLessThan(area(before) * 0.9);
+    });
+  }
+
+  test('a placed hole cuts its area out of every copy', () => {
+    const plain = ctxFor('C-1'), m = mmPerUnit(SHEET);
+    const ctx = { ...plain, cfg: { ...plain.cfg, holes: [{ x: 0, y: 0, r: 10 }] } };
+    expect(holeRings(ctx)).toHaveLength(1);
+    const cut = (area(buildPiece(plain).mp) - area(buildPiece(ctx).mp)) * m * m;
+    expect(cut).toBeCloseTo(Math.PI * 100, -1);
+  });
 });

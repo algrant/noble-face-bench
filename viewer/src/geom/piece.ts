@@ -342,6 +342,10 @@ export function buildPiece(ctx: Ctx): Piece {
       const edgeCut = keep.length ? differenceRegion(union(edges.cut), keep) : union(edges.cut);
       mp = differenceRegion(mp, edgeCut);
     }
+    mp = differenceRegion(mp, windowRegion(ctx, mp));
+    // hand-placed holes last: they are decoration, and must not get a frame of their own
+    const holes = holeRings(ctx);
+    if (holes.length) mp = difference(mp, holes);
     // scraps smaller than a sheet-thickness square (where two cuts meet at a corner,
     // or a slot shaves an arm tip) fall out on the cutter
     mp = mp.filter(poly => ringArea(poly[0]) * m * m >= Math.max(1, ctx.sheet.thick ** 2));
@@ -353,6 +357,36 @@ export function buildPiece(ctx: Ctx): Piece {
   }
   const xs = mp.flatMap(poly => poly[0].map(q => q[0])), ys = mp.flatMap(poly => poly[0].map(q => q[1]));
   return { mp, t, bbox: [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)], error };
+}
+
+/* ---------- decoration ---------- */
+
+/** Round holes placed by hand. */
+export function holeRings(ctx: Ctx): Ring[] {
+  const m = mmPerUnit(ctx.sheet);
+  return (ctx.cfg.holes ?? []).filter(h => h.r > 0).map(h => {
+    const ring: Ring = [];
+    for (let j = 0; j <= 48; j++) { const a = (2 * Math.PI * j) / 48; ring.push([h.x + (h.r / m) * Math.cos(a), h.y + (h.r / m) * Math.sin(a)]); }
+    return ring;
+  });
+}
+
+
+/**
+ * Windows in the piece's interior. The finished piece (slots, notches, trims and
+ * reliefs already cut) shrinks inwards by the border width; what is left is the
+ * window, so a frame of exactly that width stays around the outline and around
+ * every slot and notch. Opening the result by the corner radius rounds its
+ * corners. Windows too small to be worth cutting are dropped.
+ */
+export function windowRegion(ctx: Ctx, mp: MultiPolygon): MultiPolygon {
+  const w = ctx.cfg.windows;
+  if (!w?.on || !(w.border > 0)) return [];
+  const m = mmPerUnit(ctx.sheet), border = w.border / m, radius = Math.max(0, w.radius) / m;
+  let win = grow(mp, -border);
+  if (radius > 0) win = grow(grow(win, -radius), radius);
+  const minArea = (2 * border) ** 2;
+  return win.filter(poly => ringArea(poly[0]) - poly.slice(1).reduce((s, h) => s + ringArea(h), 0) >= minArea);
 }
 
 /* ---------- edge treatments ---------- */

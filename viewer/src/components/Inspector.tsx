@@ -91,14 +91,8 @@ export function SheetCard() {
 }
 
 export function PieceCard() {
-  const { ctx, piece, coll, updateConfig, setFill } = usePiece(), { p, cfg, gaps } = ctx;
+  const { ctx, coll, updateConfig, setFill } = usePiece(), { p, cfg, gaps } = ctx;
   const m = mmPerUnit(ctx.sheet);
-  const [svgOpen, setSvgOpen] = useState(false), [copied, setCopied] = useState('');
-  const svg = svgOpen ? pieceSVG(ctx, piece) : '';
-  const copy = () => {
-    const text = pieceSVG(ctx, piece);
-    navigator.clipboard.writeText(text).then(() => setCopied('Copied'), () => { setSvgOpen(true); setCopied('Select and copy the text below'); });
-  };
   return (
     <section className="card" id="pieceCard">
       <h2>Piece</h2>
@@ -171,13 +165,27 @@ export function PieceCard() {
       <label className="field" htmlFor="clear">Slot clearance, mm
         <input id="clear" type="number" min="0" step="0.05" value={cfg.clear} onChange={e => { const v = +e.target.value || 0; updateConfig(c => ({ ...c, clear: v })); }} />
       </label>
+      <PieceActions />
+    </section>
+  );
+}
+
+/** The cut file for the finished piece, including any decoration. */
+function PieceActions() {
+  const { ctx, piece } = usePiece();
+  const [svgOpen, setSvgOpen] = useState(false), [copied, setCopied] = useState('');
+  const copy = () => {
+    navigator.clipboard.writeText(pieceSVG(ctx, piece)).then(() => setCopied('Copied'), () => { setSvgOpen(true); setCopied('Select and copy the text below'); });
+  };
+  return (
+    <>
       <div className="row">
         <button className="ghost" id="copySvg" onClick={copy}>Copy SVG</button>
         <button className="ghost" id="showSvg" onClick={() => setSvgOpen(o => !o)}>{svgOpen ? 'Hide SVG' : 'Show SVG'}</button>
         <span className="empty" aria-live="polite">{copied}</span>
       </div>
-      {svgOpen && <textarea id="svgOut" readOnly aria-label="SVG of the piece" value={svg} onFocus={e => e.currentTarget.select()} />}
-    </section>
+      {svgOpen && <textarea id="svgOut" readOnly aria-label="SVG of the piece" value={pieceSVG(ctx, piece)} onFocus={e => e.currentTarget.select()} />}
+    </>
   );
 }
 
@@ -343,5 +351,61 @@ function EdgeControls() {
         );
       })}
     </div>
+  );
+}
+
+/** Windows: lighten large faces, keeping a frame of the border width around everything. */
+function WindowControls() {
+  const { ctx, updateConfig } = usePiece(), w = ctx.cfg.windows ?? { on: false, border: 3 * ctx.sheet.thick, radius: 3 * ctx.sheet.thick };
+  const set = (change: Partial<typeof w>) => updateConfig(c => ({ ...c, windows: { ...w, ...change } }));
+  return (
+    <div className="edges">
+      <label className="chk" htmlFor="windowsOn">
+        <input type="checkbox" id="windowsOn" checked={w.on} onChange={e => set({ on: e.target.checked })} />
+        <b>Windows</b>{' '}
+        <span className="empty">open up large areas, keeping a frame round the outline and every joint</span>
+      </label>
+      {w.on && (
+        <div className="edgeopts">
+          <label className="inline" htmlFor="windowBorder">frame, mm
+            <input id="windowBorder" type="number" min="1" step="0.5" value={w.border} onChange={e => set({ border: Math.max(1, +e.target.value || 1) })} />
+          </label>
+          <label className="inline" htmlFor="windowRadius">corner radius, mm
+            <input id="windowRadius" type="number" min="0" step="0.5" value={w.radius} onChange={e => set({ radius: Math.max(0, +e.target.value || 0) })} />
+          </label>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Decorate: windows and hand-placed holes; every copy of the piece gets them. */
+export function DecorateCard() {
+  const { ctx, updateConfig } = usePiece(), holes = ctx.cfg.holes ?? [], next = ctx.cfg.holeRadius ?? 3 * ctx.sheet.thick;
+  return (
+    <section className="card" id="decorateCard">
+      <h2>Decorate</h2>
+      <WindowControls />
+      <div className="edges">
+        <div className="bhead"><b>Holes</b>
+          <label className="inline" htmlFor="holeRadius">next radius, mm
+            <input id="holeRadius" type="number" min="0.5" step="0.5" value={next} onChange={e => { const v = Math.max(0.5, +e.target.value || 0.5); updateConfig(c => ({ ...c, holeRadius: v })); }} />
+          </label>
+        </div>
+        {holes.length === 0 && <p className="empty">Click anywhere on the piece to place a hole. Every copy gets it.</p>}
+        {holes.map((h, k) => (
+          <div className="edgeopts" key={k}>
+            <span>Hole {k + 1}</span>
+            <label className="inline" htmlFor={`hole-${k}`}>radius, mm
+              <input id={`hole-${k}`} type="number" min="0.5" step="0.5" value={h.r}
+                onChange={e => { const v = Math.max(0.5, +e.target.value || 0.5); updateConfig(c => ({ ...c, holes: (c.holes ?? []).map((q, i) => (i === k ? { ...q, r: v } : q)) })); }} />
+            </label>
+            <button className="ghost" onClick={() => updateConfig(c => ({ ...c, holes: (c.holes ?? []).filter((_, i) => i !== k) }))}>Remove</button>
+          </div>
+        ))}
+        {holes.length > 1 && <button className="ghost" onClick={() => updateConfig(c => ({ ...c, holes: [] }))}>Remove all holes</button>}
+      </div>
+      <PieceActions />
+    </section>
   );
 }

@@ -6,12 +6,13 @@ import { usePiece } from '../usePiece';
 import { FaceCanvas } from './FaceCanvas';
 import { SolidView } from './Solid';
 
-const STEPS = ['Face', 'Plane traces', 'Contacts', 'Piece'];
+const STEPS = ['Face', 'Plane traces', 'Contacts', 'Piece', 'Decorate'];
 const HINTS = [
   'drag to pan · scroll to zoom · grid 10 mm',
   'drag to pan · scroll to zoom · grid 10 mm',
   'hover a line · click to pin · drag to pan · scroll to zoom',
   'click a red line to edit its slot · drag to pan · scroll to zoom',
+  'click the piece to add a hole · drag to pan · scroll to zoom',
 ];
 
 export function StageArea() {
@@ -42,7 +43,7 @@ export function StageArea() {
           </div>
         )}
         <button className="ghost fit" onClick={() => setFit(n => n + 1)}>Fit</button>
-        {stage === 3 && <StatusPills />}
+        {stage >= 3 && <StatusPills />}
         <div className="hint">{solid.on ? 'drag to orbit · scroll to zoom · right-drag to pan' : HINTS[stage]}</div>
       </div>
     </main>

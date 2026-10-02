@@ -13,7 +13,7 @@ export function FaceCanvas({ fitSignal }: { fitSignal: number }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const view = useRef<View | null>(null);
   const C = useColors();
-  const { ctx, piece, coll, stale } = usePiece();
+  const { ctx, piece, coll, stale, updateConfig } = usePiece();
   const { p, D } = ctx;
   const stage = useStore(s => s.stage), hover = useStore(s => s.hover), pin = useStore(s => s.pin);
   const setHover = useStore(s => s.setHover), setPin = useStore(s => s.setPin);
@@ -38,7 +38,7 @@ export function FaceCanvas({ fitSignal }: { fitSignal: number }) {
     const path = (pts: Vec2[], closed = true) => { fx.beginPath(); pts.forEach((q, i) => { const [x, y] = S(q); i ? fx.lineTo(x, y) : fx.moveTo(x, y); }); if (closed) fx.closePath(); };
 
     // the face, or the cut piece in the Piece step
-    if (stage === 3) {
+    if (stage >= 3) {
       fx.save(); fx.setLineDash([3, 3]); fx.strokeStyle = C.trace; fx.lineWidth = 1; path(p.face); fx.stroke(); fx.restore();
       fx.beginPath();
       for (const poly of piece.mp) for (const ring of poly) ring.forEach((q, i) => { const [x, y] = S(q); i ? fx.lineTo(x, y) : fx.moveTo(x, y); });
@@ -64,12 +64,14 @@ export function FaceCanvas({ fitSignal }: { fitSignal: number }) {
         }
         fx.globalAlpha = 1;
         // dashed: how far each gap's bridge can reach before touching another piece
+        if (stage === 3) {
         fx.save(); fx.setLineDash([4, 3]); fx.strokeStyle = C.accent; fx.lineWidth = 1.5;
         p.crossings.forEach((_, k) => ctx.gaps[k].forEach((_, j) => {
           const ring = filletRing(ctx, k, j, coll.free[k]?.[j] ?? 1);
           if (ring) { path(ring, false); fx.stroke(); }
         }));
         fx.restore();
+        }
       }
       fx.font = '600 11px "IBM Plex Mono", ui-monospace, monospace'; fx.fillStyle = C.fg; fx.textAlign = 'left'; fx.textBaseline = 'middle';
       p.crossings.forEach((X, k) => { if (!ctx.gaps[k].length) return; const [sx, sy] = S(X); fx.fillText(String(k + 1), sx + 8, sy - 8); });
@@ -87,8 +89,9 @@ export function FaceCanvas({ fitSignal }: { fitSignal: number }) {
     }
 
     // contacts, the selected one with its partner and repeats
-    const sel = stage === 3 ? (pin >= 0 ? pin : hover) : pin >= 0 ? pin : hover;
-    if (stage >= 2) {
+    const sel = pin >= 0 ? pin : hover;
+    // joint lines belong to Contacts and Piece; Decorate shows the piece on its own
+    if (stage === 2 || stage === 3) {
       fx.lineCap = 'round';
       p.contacts.forEach((c, i) => {
         fx.strokeStyle = kindColor(C, c.kind); fx.lineWidth = i === sel ? 4 : stage === 3 ? 1 : 2;
@@ -185,7 +188,7 @@ export function FaceCanvas({ fitSignal }: { fitSignal: number }) {
           if (Math.abs(dx) + Math.abs(dy) > 3) d.moved = true;
           if (d.moved) { V.ox = d.ox + dx; V.oy = d.oy + dy; draw(); return; }
         }
-        if (stage < 2) return;
+        if (stage < 2 || stage > 3) return;
         const r = e.currentTarget.getBoundingClientRect(), i = pick(e.clientX - r.left, e.clientY - r.top);
         if (i !== hover) setHover(i);
       }}
@@ -193,7 +196,16 @@ export function FaceCanvas({ fitSignal }: { fitSignal: number }) {
         const wasDrag = drag.current?.moved;
         drag.current = null;
         if (wasDrag || stage < 2) return;
-        const r = e.currentTarget.getBoundingClientRect(), i = pick(e.clientX - r.left, e.clientY - r.top);
+        const r = e.currentTarget.getBoundingClientRect();
+        if (stage === 4) {
+          // Decorate: a click places a hole there, on every copy of the piece
+          const V = view.current;
+          if (!V) return;
+          const x = (e.clientX - r.left - V.ox) / V.s, y = (V.oy - (e.clientY - r.top)) / V.s;
+          updateConfig(c => ({ ...c, holes: [...(c.holes ?? []), { x, y, r: c.holeRadius ?? 3 * ctx.sheet.thick }] }));
+          return;
+        }
+        const i = pick(e.clientX - r.left, e.clientY - r.top);
         setPin(i === pin ? -1 : i);
       }}
       onPointerLeave={() => { if (hover >= 0) setHover(-1); }}

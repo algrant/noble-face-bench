@@ -4,7 +4,7 @@ import { create } from 'zustand';
 import { createJSONStorage, persist, type StateStorage } from 'zustand/middleware';
 import type { PieceConfig, Poly, Sheet } from './types';
 
-export type Stage = 0 | 1 | 2 | 3;
+export type Stage = 0 | 1 | 2 | 3 | 4;
 export type SolidShow = 'all' | 'touch' | 'hit';
 
 export interface Filter { q: string; onlyX: boolean; xmin: string; xmax: string; sortX: boolean }

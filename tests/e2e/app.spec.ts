@@ -106,3 +106,15 @@ test('relief: switching it on adds a lower handle on the bridge slider', async (
   await expect(page.locator('#reachOut-0-0')).toContainText(/relief [\d.]+ mm/);
   await expect(page.locator('#pieceStatus')).toContainText('One piece');
 });
+
+test('decorate: windows and a hole placed by clicking the piece', async ({ page }) => {
+  await open(page, 'C-1');
+  await page.click('#s4');
+  await expect(page.locator('#decorateCard')).toBeVisible();
+  await page.check('#windowsOn');
+  await expect(page.locator('#pieceStatus')).toContainText('One piece');
+  const box = (await page.locator('#face').boundingBox())!;
+  await page.mouse.click(box.x + box.width * 0.5, box.y + box.height * 0.5);
+  await expect(page.locator('#decorateCard')).toContainText('Hole 1');
+  await expect(page.locator('#pieceStatus')).toContainText('One piece');
+});

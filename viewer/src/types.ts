@@ -124,4 +124,10 @@ export interface PieceConfig {
   fingerWidth?: number;
   /** relief hole radius at each self-crossing point, mm (0 or missing: none) */
   reliefs?: number[];
+  /** holes placed by hand: centre in face coordinates (model units), radius in mm */
+  holes?: { x: number; y: number; r: number }[];
+  /** radius for the next hole placed, mm */
+  holeRadius?: number;
+  /** windows cut out of the piece's interior, leaving a frame */
+  windows?: { on: boolean; border: number; radius: number };
 }
