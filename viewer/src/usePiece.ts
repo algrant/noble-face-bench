@@ -5,9 +5,11 @@ import { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { computeCollisions, type Collisions } from './geom/collisions';
 import { buildPiece, defaultConfig, fitsConfig, gapsFor, type Ctx, type Piece } from './geom/piece';
 import { useStore } from './store';
-import type { PieceConfig, Poly } from './types';
+import type { FaceFill, PieceConfig, Poly } from './types';
 
 export interface PieceState {
+  /** switch filled / open centre: the pinches change, so bridges start afresh; slots and clearance are kept */
+  setFill(fill: FaceFill): void;
   ctx: Ctx;
   piece: Piece;
   coll: Collisions | null;
@@ -21,8 +23,8 @@ export function usePieceState(p: Poly): PieceState {
   const saved = useStore(s => s.configs), setConfig = useStore(s => s.setConfig);
   const D = p.designs[designIdx] ?? p.designs[0];
   const configKey = `${p.name}.${D.name}`;
-  const gaps = useMemo(() => gapsFor(p), [p]);
   const cfg = useMemo(() => (fitsConfig(p, saved[configKey]) ? saved[configKey] : defaultConfig(p)), [p, saved, configKey]);
+  const gaps = useMemo(() => gapsFor(p, cfg.fill), [p, cfg.fill]);
   const ctx = useMemo<Ctx>(() => ({ p, D, cfg, gaps, sheet }), [p, D, cfg, gaps, sheet]);
   const piece = useMemo(() => buildPiece(ctx), [ctx]);
 
@@ -37,6 +39,7 @@ export function usePieceState(p: Poly): PieceState {
   return {
     ctx, piece, coll, stale: !check || check.piece !== piece, configKey,
     updateConfig: change => setConfig(configKey, change(structuredClone(cfg))),
+    setFill: fill => setConfig(configKey, { ...defaultConfig(p, fill), slots: cfg.slots, clear: cfg.clear }),
   };
 }
 

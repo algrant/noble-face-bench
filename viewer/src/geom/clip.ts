@@ -43,8 +43,8 @@ function run(type: ClipType, subject: PathsD, clip: PathsD | null, fill = FillRu
  * region (outers counter-clockwise, holes clockwise), so a self-crossing ring's
  * clockwise lobe cannot cancel another shape that overlaps it.
  */
-export function union(rings: Ring[]): MultiPolygon {
-  const regions = rings.flatMap(r => run(ClipType.Union, [toPath(r)], null).flat().map(toPath));
+export function union(rings: Ring[], firstEvenOdd = false): MultiPolygon {
+  const regions = rings.flatMap((r, i) => run(ClipType.Union, [toPath(r)], null, i === 0 && firstEvenOdd ? FillRule.EvenOdd : FillRule.NonZero).flat().map(toPath));
   return run(ClipType.Union, regions, null, FillRule.Positive);
 }
 

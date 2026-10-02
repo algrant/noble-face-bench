@@ -159,3 +159,16 @@ describe('exact surface', () => {
     }
   });
 });
+
+test('I-2 with an open centre: the star points become pinches and most of the collision goes', () => {
+  const filled = ctxFor('I-2'), open = { ...filled, cfg: defaultConfig(poly('I-2'), 'open') };
+  open.gaps = gapsFor(open.p, 'open');
+  expect(filled.gaps.map(crossingKind)).toEqual(Array(5).fill('corner'));
+  expect(open.gaps.map(crossingKind)).toEqual(Array(5).fill('pinch'));
+  const cf = computeCollisions(filled, buildPiece(filled)), co = computeCollisions(open, buildPiece(open));
+  expect(co.clash).toBeLessThan(cf.clash / 3);
+});
+
+// every gap, reach and symmetry group tried so far leaves the points in several parts:
+// the notches for the neighbouring stars' bridges cut them apart
+test.todo('I-2 with an open centre: bridges that keep the five points in one piece');

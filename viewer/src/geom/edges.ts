@@ -2,7 +2,7 @@
 // each line where two pieces meet. Every face's normal points away from the
 // centre, so "outward" is the same for every copy of the piece.
 import type { ExactSurface, Vec2, Vec3 } from '../types';
-import { cross, dot, mul, winding } from './math';
+import { cross, dot, inFace, mul } from './math';
 import type { Ctx } from './piece';
 
 /** The sheet occupies zlo <= z <= zhi along the outward normal (model units). */
@@ -55,14 +55,15 @@ export function edgeOverlap(ctx: Ctx, i: number, zlo: number, zhi: number, beyon
   // step 1e-3 off the edge to test sides: well clear of rounding in the stored placements
   const mid: Vec2 = [(c.a[0] + c.b[0]) / 2, (c.a[1] + c.b[1]) / 2], eps = 1e-3;
   // this piece's material side of the edge
-  const sF = winding([mid[0] + eps * lf.w2[0], mid[1] + eps * lf.w2[1]], p.face) !== 0 ? 1 : -1;
+  const fill = ctx.cfg.fill ?? 'filled';
+  const sF = inFace([mid[0] + eps * lf.w2[0], mid[1] + eps * lf.w2[1]], p.face, fill) ? 1 : -1;
   // the neighbour's material side: step off the edge within its plane and test in its own frame
   const dir = cross(n, lf.nG), sn = Math.hypot(...dir), wG = cross(dir.map(x => x / sn) as Vec3, lf.nG);
   const mid3: Vec3 = [0, 1, 2].map(k => c0[k] + mid[0] * u[k] + mid[1] * v[k]) as Vec3;
   const probe: Vec3 = [0, 1, 2].map(k => mid3[k] + eps * wG[k]) as Vec3;
   const R = D.place[c.g], back = [R[0] * probe[0] + R[3] * probe[1] + R[6] * probe[2], R[1] * probe[0] + R[4] * probe[1] + R[7] * probe[2], R[2] * probe[0] + R[5] * probe[1] + R[8] * probe[2]];
   const rel: Vec3 = [back[0] - c0[0], back[1] - c0[1], back[2] - c0[2]];
-  const sG = winding([dot(rel, u), dot(rel, v)], p.face) !== 0 ? 1 : -1;
+  const sG = inFace([dot(rel, u), dot(rel, v)], p.face, fill) ? 1 : -1;
   // cross-section basis: x along this piece's material, y along its outward normal
   const xF: Vec3 = lf.w3.map(x => x * sF) as Vec3;
   const to2 = (w: Vec3): Vec2 => [dot(w, xF), dot(w, n)];

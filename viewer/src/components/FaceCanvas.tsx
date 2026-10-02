@@ -74,7 +74,7 @@ export function FaceCanvas({ fitSignal }: { fitSignal: number }) {
       fx.font = '600 11px "IBM Plex Mono", ui-monospace, monospace'; fx.fillStyle = C.fg; fx.textAlign = 'left'; fx.textBaseline = 'middle';
       p.crossings.forEach((X, k) => { if (!ctx.gaps[k].length) return; const [sx, sy] = S(X); fx.fillText(String(k + 1), sx + 8, sy - 8); });
     } else {
-      path(p.face); fx.fillStyle = C.sheet; fx.fill('nonzero');
+      path(p.face); fx.fillStyle = C.sheet; fx.fill(ctx.cfg.fill === 'open' ? 'evenodd' : 'nonzero');
       fx.strokeStyle = C['sheet-edge']; fx.lineWidth = 1.5; fx.lineJoin = 'round'; fx.stroke();
     }
 

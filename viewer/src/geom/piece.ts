@@ -2,9 +2,9 @@
 // − halving slots − notches for other pieces' bridges. Every copy is placed by
 // the chosen symmetry group, so this one piece decides the whole model.
 import { difference, union } from './clip';
-import type { Design, MultiPolygon, PieceConfig, Poly, Ring, Sheet, Vec2, Vec3 } from '../types';
+import type { Design, FaceFill, MultiPolygon, PieceConfig, Poly, Ring, Sheet, Vec2, Vec3 } from '../types';
 import { lineFrame, sheetSpan } from './edges';
-import { cross, dot, inMP, isLeft, mul, ringArea, winding } from './math';
+import { cross, dot, inFace, inMP, isLeft, mul, ringArea } from './math';
 
 export interface Gap { a1: number; a2: number; alpha: number; mid: number; maxL: number }
 
@@ -25,7 +25,7 @@ export const mmPerUnit = (sheet: Sheet) => Math.max(1, sheet.diam || 200) / 2;
 const close = (r: Ring): Ring => [...r, r[0]];
 
 /** Empty wedges beside a pinch, between the edges that pass through it. */
-export function gapsAt(face: Vec2[], X: Vec2): Gap[] {
+export function gapsAt(face: Vec2[], X: Vec2, fill: FaceFill = 'filled'): Gap[] {
   const rays: { ang: number; len: number }[] = [];
   for (let i = 0; i < face.length; i++) {
     const a = face[i], b = face[(i + 1) % face.length], L2 = (b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2;
@@ -42,13 +42,13 @@ export function gapsAt(face: Vec2[], X: Vec2): Gap[] {
     if (alpha < 1e-4 || alpha > Math.PI - 1e-4) return;
     const mid = (r1.ang + a2) / 2;
     // probe 1e-3 out: pinch points are stored to 5 decimals, so a closer probe can land on the wrong side
-    if (winding([X[0] + 1e-3 * Math.cos(mid), X[1] + 1e-3 * Math.sin(mid)], face) !== 0) return;
+    if (inFace([X[0] + 1e-3 * Math.cos(mid), X[1] + 1e-3 * Math.sin(mid)], face, fill)) return;
     gaps.push({ a1: r1.ang, a2, alpha, mid, maxL: Math.min(r1.len, r2.len) });
   });
   return gaps;
 }
 
-export const gapsFor = (p: Poly) => p.crossings.map(X => gapsAt(p.face, X));
+export const gapsFor = (p: Poly, fill: FaceFill = 'filled') => p.crossings.map(X => gapsAt(p.face, X, fill));
 
 /**
  * What a self-crossing point is, from the gaps around it: a pinch (two gaps, the
@@ -59,9 +59,10 @@ export type CrossingKind = 'pinch' | 'corner' | 'surrounded';
 export const crossingKind = (gaps: Gap[]): CrossingKind => (gaps.length >= 2 ? 'pinch' : gaps.length === 1 ? 'corner' : 'surrounded');
 
 /** Default: bridge the widest gap at each pinch a third of the way out, curved; leave inner corners open. */
-export function defaultConfig(p: Poly): PieceConfig {
-  const gaps = gapsFor(p);
+export function defaultConfig(p: Poly, fill: FaceFill = 'filled'): PieceConfig {
+  const gaps = gapsFor(p, fill);
   return {
+    fill,
     bridges: gaps.map(g => {
       let best = -1;
       g.forEach((q, j) => { if (best < 0 || q.alpha > g[best].alpha) best = j; });
@@ -75,7 +76,7 @@ export function defaultConfig(p: Poly): PieceConfig {
 
 /** A saved config is reused only if it still fits this polyhedron's pinches and gaps. */
 export function fitsConfig(p: Poly, cfg: PieceConfig | undefined): cfg is PieceConfig {
-  const gaps = gapsFor(p);
+  const gaps = gapsFor(p, cfg?.fill);
   return !!cfg && Array.isArray(cfg.bridges) && cfg.bridges.length === gaps.length && cfg.bridges.every((b, k) => b.length === gaps[k].length)
     && Array.isArray(cfg.styles) && cfg.styles.length === gaps.length;
 }
@@ -271,7 +272,7 @@ export function buildPiece(ctx: Ctx): Piece {
   const m = mmPerUnit(ctx.sheet), t = (ctx.sheet.thick || 3) / m, clear = (ctx.cfg.clear || 0) / m;
   let mp: MultiPolygon, error: string | undefined;
   try {
-    const solid = union([close(ctx.p.face), ...bridgeRings(ctx)]);
+    const solid = union([close(ctx.p.face), ...bridgeRings(ctx)], ctx.cfg.fill === 'open');
     const cuts = [
       ...ctx.p.contacts.map((_, i) => slotRing(ctx, i, t, clear, solid)).filter((r): r is Ring => !!r),
       ...notchRings(ctx, t, clear),
@@ -280,7 +281,7 @@ export function buildPiece(ctx: Ctx): Piece {
     if (!mp.length) throw new Error('nothing left after cutting');
   } catch (err) {
     // never pass off the uncut face as a result: say the cut failed
-    mp = union([close(ctx.p.face)]);
+    mp = union([close(ctx.p.face)], ctx.cfg.fill === 'open');
     error = err instanceof Error ? err.message : String(err);
   }
   const xs = mp.flatMap(poly => poly[0].map(q => q[0])), ys = mp.flatMap(poly => poly[0].map(q => q[1]));

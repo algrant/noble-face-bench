@@ -23,6 +23,12 @@ export function inRing(p: Vec2, R: Ring): boolean {
   return inside;
 }
 
+/** Whether p is material in a face outline under the chosen fill. */
+export const inFace = (p: Vec2, face: Vec2[], fill: 'filled' | 'open' = 'filled') => {
+  const w = winding(p, face);
+  return fill === 'open' ? w % 2 !== 0 : w !== 0;
+};
+
 export const inMP = (p: Vec2, mp: MultiPolygon) => mp.some(poly => inRing(p, poly[0]) && !poly.slice(1).some(h => inRing(p, h)));
 
 export function segDist(p: Vec2, a: Vec2, b: Vec2): number {

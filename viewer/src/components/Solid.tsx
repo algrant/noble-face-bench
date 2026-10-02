@@ -154,7 +154,8 @@ export function MiniView() {
   const stage = useStore(s => s.stage), hover = useStore(s => s.hover), pin = useStore(s => s.pin);
   const sel = stage >= 2 ? (pin >= 0 ? pin : hover) : -1, hiFace = sel >= 0 ? p.contacts[sel]?.g ?? -1 : -1;
   // the raw face as simple polygons (non-zero fill), or the cut piece in the Piece step
-  const faceMP = useMemo<MultiPolygon>(() => union([[...p.face, p.face[0]]]), [p]);
+  const fill = ctx.cfg.fill ?? 'filled';
+  const faceMP = useMemo<MultiPolygon>(() => union([[...p.face, p.face[0]]], fill === 'open'), [p, fill]);
   const mp = stage === 3 ? piece.mp : faceMP;
   const colorOf = useMemo(() => (g: number) => (g === 0 ? C.accent : g === hiFace ? C['accent-2'] : C.sheet), [C, hiFace]);
   const line = sel >= 0 && p.contacts[sel] ? [lift(p.frame, p.contacts[sel].a), lift(p.frame, p.contacts[sel].b)] : null;

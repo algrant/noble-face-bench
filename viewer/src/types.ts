@@ -83,8 +83,16 @@ export type BridgeStyle = 'curve' | 'straight';
 
 export interface SlotChoice { flip?: boolean; u?: number }
 
+/**
+ * Which parts of a self-crossing face are material: filled (non-zero: everything
+ * the outline goes round) or open centre (even-odd: leaves out regions it goes
+ * round twice, such as the middle of a star, where other pieces pass through).
+ */
+export type FaceFill = 'filled' | 'open';
+
 /** Everything the user decides about a piece; stored per polyhedron and design. */
 export interface PieceConfig {
+  fill?: FaceFill;
   /** reach per pinch per gap, as a fraction of the shorter edge beside the gap */
   bridges: number[][];
   styles: BridgeStyle[][];

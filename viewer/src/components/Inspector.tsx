@@ -4,7 +4,7 @@ import { crossingKind, gapsFor, mmPerUnit, slotOf } from '../geom/piece';
 import { pieceSVG } from '../geom/svg';
 import { useStore } from '../store';
 import { usePiece } from '../usePiece';
-import type { BridgeStyle, ExactSurface } from '../types';
+import type { BridgeStyle, ExactSurface, FaceFill } from '../types';
 
 /** Which polyhedron is open, so it is always visible whatever the list is scrolled to. */
 export function PolyTitle() {
@@ -16,15 +16,15 @@ export function PolyTitle() {
       <div className="pname" id="polyName">{p.name}</div>
       <div className="pmeta">
         {p.nfaces} {p.sides}-sided pieces · {p.group} symmetry · {p.dof} degree{p.dof === 1 ? '' : 's'} of freedom
-        {pinchText(p)}
+        {pinchText(p, ctx.cfg.fill ?? 'filled')}
         {D.name !== p.group ? ` · designing under ${D.name}` : ''}
       </div>
     </section>
   );
 }
 
-function pinchText(p: Parameters<typeof gapsFor>[0]): string {
-  const kinds = gapsFor(p).map(crossingKind), n = kinds.filter(k => k === 'pinch').length, c = kinds.filter(k => k === 'corner').length;
+function pinchText(p: Parameters<typeof gapsFor>[0], fill: FaceFill): string {
+  const kinds = gapsFor(p, fill).map(crossingKind), n = kinds.filter(k => k === 'pinch').length, c = kinds.filter(k => k === 'corner').length;
   return (n ? ` · ${n} pinch${n > 1 ? 'es' : ''}` : '') + (c ? ` · ${c} inner corner${c > 1 ? 's' : ''}` : '');
 }
 
@@ -89,7 +89,7 @@ export function SheetCard() {
 }
 
 export function PieceCard() {
-  const { ctx, piece, coll, updateConfig } = usePiece(), { p, cfg, gaps } = ctx;
+  const { ctx, piece, coll, updateConfig, setFill } = usePiece(), { p, cfg, gaps } = ctx;
   const m = mmPerUnit(ctx.sheet);
   const [svgOpen, setSvgOpen] = useState(false), [copied, setCopied] = useState('');
   const svg = svgOpen ? pieceSVG(ctx, piece) : '';
@@ -100,6 +100,19 @@ export function PieceCard() {
   return (
     <section className="card" id="pieceCard">
       <h2>Piece</h2>
+      {p.crossings.length > 0 && (
+        <div className="field">
+          <span id="fillLabel">Face</span>
+          <span className="seg" role="group" aria-labelledby="fillLabel">
+            {([['filled', 'Filled'], ['open', 'Open centre']] as [FaceFill, string][]).map(([k, label]) => (
+              <button key={k} id={`fill-${k}`} aria-pressed={(cfg.fill ?? 'filled') === k} onClick={() => setFill(k)}>{label}</button>
+            ))}
+          </span>
+          <span className="empty">{(cfg.fill ?? 'filled') === 'filled'
+            ? 'Everything the outline goes round is material.'
+            : 'Regions the outline goes round twice are left open, such as the middle of a star, where other pieces pass through.'}</span>
+        </div>
+      )}
       <div>
         {gaps.every(g => g.length === 0) && <p className="empty">{p.crossings.length ? 'Every place this face crosses itself is surrounded by material, so it needs no bridges.' : 'This face does not cross itself, so it needs no bridges.'}</p>}
         {p.crossings.map((_, k) => gaps[k].length > 0 && (
