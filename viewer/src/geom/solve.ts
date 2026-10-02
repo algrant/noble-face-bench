@@ -52,6 +52,8 @@ export interface SolveOptions {
   wide?: boolean;
   /** stop refining after this long (ms); the best found so far is returned */
   budgetMs?: number;
+  /** extra starting points, e.g. the last solution found, so a re-run can't do worse */
+  seeds?: Candidate[];
   onProgress?: (done: number, best: Solution) => void;
 }
 
@@ -71,6 +73,7 @@ export function solve(p: Poly, sheet: Sheet, opts: SolveOptions = {}): Solution 
     const cand = { design, exact, cfg: defaultConfig(p, fill) };
     starts.push({ cand, score: run(cand).score });
   }
+  for (const cand of opts.seeds ?? []) if (p.designs[cand.design]) starts.push({ cand: structuredClone(cand), score: run(cand).score });
   starts.sort((a, b) => (better(a.score, b.score) ? -1 : better(b.score, a.score) ? 1 : 0));
 
   let best: Solution | null = null;

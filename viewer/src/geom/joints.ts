@@ -1,6 +1,6 @@
 // Plain-language reasoning about one contact line under the chosen design.
 import type { End } from '../types';
-import { slotOf, type Ctx } from './piece';
+import { slotOf, slotRunOut, type Ctx } from './piece';
 
 export type Tone = 'ok' | 'warn' | 'bad';
 
@@ -18,7 +18,10 @@ export function verdict(ctx: Ctx, i: number): { tone: Tone; text: string } {
   if (D.partner[i] === i && !D.flip[i]) return { tone: 'bad', text: `Clash under ${D.name}. A mirror swaps the two pieces without reversing this line, so both would be slotted from the same end. A rotation-only group avoids this.` };
   const s = slotOf(ctx, i);
   if (s && !s.conflict) {
-    const along = (c.ends[s.e].Fe && !c.ends[s.e].F) ? ' The slot runs out along this piece’s edge past that end, shaving a strip off it.' : '';
+    const run = slotRunOut(ctx, i);
+    const along = run === 'shave' ? ' The slot runs out along this piece’s edge past that end, shaving a strip off it so the other piece slides straight in.'
+      : run === 'stop' ? ' Past that end this piece’s edge carries on along the line; it is cut back only where the other piece’s bridge crosses it, so the edge keeps its joint and the other piece flexes in.'
+      : (c.ends[s.e].Fe && !c.ends[s.e].F) ? ' The slot runs out along this piece’s edge past that end, shaving a strip off it.' : '';
     return { tone: 'ok', text: `Halving joint. This piece is cut from end ${s.e ? 'B' : 'A'} to the split point; the other piece is cut from end ${s.e ? 'A' : 'B'} to the same point.${along}` };
   }
   if (e0.F && e1.F) return { tone: 'warn', text: 'Runs edge to edge across this piece but stays inside the other. The other piece needs a closed slot and this one has to thread through it, or be split.' };

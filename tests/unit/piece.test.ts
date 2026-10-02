@@ -7,7 +7,7 @@ import { inMP } from '../../viewer/src/geom/math';
 import { edgeOverlap, sheetSpan } from '../../viewer/src/geom/edges';
 import { differenceRegion, grow, union } from '../../viewer/src/geom/clip';
 import { ringArea } from '../../viewer/src/geom/math';
-import { holeRings, windowRegion, mortiseRings, needsMortise, buildPiece, crossingKind, defaultConfig, edgeOrbit, fingerCount, gapsAt, gapsFor, mmPerUnit, slotOf, slotRing, type Ctx } from '../../viewer/src/geom/piece';
+import { holeRings, slotRunOut, windowRegion, mortiseRings, needsMortise, buildPiece, crossingKind, defaultConfig, edgeOrbit, fingerCount, gapsAt, gapsFor, mmPerUnit, slotOf, slotRing, type Ctx } from '../../viewer/src/geom/piece';
 import { pieceSVG } from '../../viewer/src/geom/svg';
 import { defaultDesign } from '../../viewer/src/store';
 import type { BridgeStyle, EdgeChoice, ExactSurface, PieceConfig, Poly } from '../../viewer/src/types';
@@ -225,6 +225,26 @@ describe('relief around a pinch', () => {
       const relieved = { ...ctx, cfg: { ...ctx.cfg, reliefs: [r] } }, piece = buildPiece(relieved);
       expect(piece.mp).toHaveLength(1);
       expect(crowded(computeCollisions(relieved, piece))).toBe(0);
+    });
+  }
+});
+
+describe('slots opening onto an edge', () => {
+  // I-2: each line of the star is a shared edge from tip to pinch, then a crossing
+  for (const exact of ['inside', 'middle'] as ExactSurface[]) {
+    test(`I-2 (${exact}): fingered edges keep their fingers, cut back only where a bridge crosses, with no collisions`, () => {
+      const fingered = (runOut?: 'shave' | 'stop') => {
+        const ctx = ctxFor('I-2', { edit: c => { c.edges = { 0: { mode: 'fingers' } }; if (runOut) for (let s = 0; s < 20; s++) c.slots[s] = { runOut }; } });
+        return { ...ctx, sheet: { ...ctx.sheet, exact } };
+      };
+      const auto = fingered(), shave = fingered('shave');
+      const slots = auto.p.contacts.map((_, i) => slotRunOut(auto, i)).filter(r => r);
+      expect(slots.length).toBeGreaterThan(0);
+      expect(slots.every(r => r === 'stop')).toBe(true);     // the edges have a joint, so the default keeps them
+      const a = buildPiece(auto), b = buildPiece(shave);
+      expect(a.mp).toHaveLength(1);
+      expect(ringArea(a.mp[0][0])).toBeGreaterThan(ringArea(b.mp[0][0]));
+      expect(computeCollisions(auto, a).clash).toBeLessThan(0.5);
     });
   }
 });

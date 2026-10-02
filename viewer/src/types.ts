@@ -114,7 +114,13 @@ export interface Sheet {
 
 export type BridgeStyle = 'curve' | 'straight';
 
-export interface SlotChoice { flip?: boolean; u?: number }
+/**
+ * flip: cut from the other end; u: split point. runOut: where the slot's start
+ * end opens onto a shared edge running on along the same line, either shave a
+ * strip off that edge so the other piece slides straight in, or stop at the end
+ * and keep the edge (and its joint) whole, flexing the other piece in.
+ */
+export interface SlotChoice { flip?: boolean; u?: number; runOut?: 'shave' | 'stop' }
 
 /**
  * How one kind of shared edge is joined. An edge, its copies around the piece and

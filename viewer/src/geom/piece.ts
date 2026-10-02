@@ -172,8 +172,73 @@ export function slotOf(ctx: Ctx, i: number): SlotInfo | null {
   return { e, u, fixed, seed, free: D.slotFree[seed], conflict: D.conflictSeeds.includes(seed) };
 }
 
+/** The shared edge that carries on past a slot's start end along the same line, if any. */
+export function edgePastSlot(ctx: Ctx, i: number): number | null {
+  const s = slotOf(ctx, i), c = ctx.p.contacts[i];
+  if (!s || !c.ends[s.e].Fe || c.ends[s.e].F) return null;
+  const E = s.e ? c.b : c.a, O = s.e ? c.a : c.b, L = Math.hypot(O[0] - E[0], O[1] - E[1]);
+  const d: Vec2 = [(E[0] - O[0]) / L, (E[1] - O[1]) / L], tol = 1e-4;
+  const j = ctx.p.contacts.findIndex(q => {
+    if (q.kind !== 'edge') return false;
+    for (const [P, Q] of [[q.a, q.b], [q.b, q.a]]) {
+      if (Math.hypot(P[0] - E[0], P[1] - E[1]) > tol) continue;
+      const vx = Q[0] - E[0], vy = Q[1] - E[1], n = Math.hypot(vx, vy);
+      if (n > tol && Math.abs(vx * d[1] - vy * d[0]) / n < 1e-3 && vx * d[0] + vy * d[1] > 0) return true;
+    }
+    return false;
+  });
+  return j < 0 ? null : j;
+}
+
+/**
+ * Whether a slot opening onto a shared edge shaves a strip off it (null: it doesn't
+ * open onto one). By default it stops when that edge has a joint of its own, which
+ * shaving would cut away, and shaves otherwise.
+ */
+export function slotRunOut(ctx: Ctx, i: number): 'shave' | 'stop' | null {
+  const j = edgePastSlot(ctx, i), s = slotOf(ctx, i);
+  if (j == null || !s) return null;
+  const choice = ctx.cfg.slots[s.seed]?.runOut;
+  if (choice) return choice;
+  const mode = ctx.cfg.edges?.[edgeOrbit(ctx.D, j).rep]?.mode ?? 'overlap';
+  return mode === 'overlap' ? 'shave' : 'stop';
+}
+
+/**
+ * How far past a slot's start end a bridge at that pinch runs alongside the line.
+ * Along a plain shared edge each piece lies on one side of the line and they meet
+ * at the fold; a bridge fills the gap on the other side, so wherever it runs within
+ * a slot's width of the line it passes through the other piece's edge strip (and
+ * its fingers or tabs). The slot's band clears both: this piece's strip, and its
+ * own bridge where it crosses into the other's. Every piece is the same shape, so
+ * both are read off the canonical bridges: at this line, and at the partner line.
+ */
+function reachPast(ctx: Ctx, i: number, e: 0 | 1, W: number, bridges: Ring[]): number {
+  const { p, D } = ctx, c = p.contacts[i], j = D.partner[i];
+  const ends: [Vec2, Vec2][] = [e ? [c.b, c.a] : [c.a, c.b]];
+  if (j != null) {
+    const q = p.contacts[j], [qa, qb] = D.flip[i] ? [q.b, q.a] : [q.a, q.b];
+    ends.push(e ? [qb, qa] : [qa, qb]);
+  }
+  let reach = 0;
+  for (const [E, O] of ends) {
+    const L = Math.hypot(E[0] - O[0], E[1] - O[1]);
+    if (L < 1e-9) continue;
+    const d: Vec2 = [(E[0] - O[0]) / L, (E[1] - O[1]) / L];
+    for (const ring of bridges) {
+      // only bridges at this end's pinch
+      if (!ring.some(v => Math.hypot(v[0] - E[0], v[1] - E[1]) < W)) continue;
+      for (const v of ring) {
+        const x = v[0] - E[0], y = v[1] - E[1], r = x * d[0] + y * d[1], lat = Math.abs(x * d[1] - y * d[0]);
+        if (r > 0 && lat <= W) reach = Math.max(reach, r);
+      }
+    }
+  }
+  return reach > 0 ? reach + W * 0.25 : 0;
+}
+
 /** Slot rectangle for contact i: from its start end to the split point, carried on until it leaves the outline. */
-export function slotRing(ctx: Ctx, i: number, t: number, clear: number, solid?: MultiPolygon): Ring | null {
+export function slotRing(ctx: Ctx, i: number, t: number, clear: number, solid?: MultiPolygon, bridges?: Ring[]): Ring | null {
   const s = slotOf(ctx, i);
   if (!s || s.conflict) return null;
   const c = ctx.p.contacts[i], A = c.a, B = c.b, E = s.e ? B : A;
@@ -193,8 +258,13 @@ export function slotRing(ctx: Ctx, i: number, t: number, clear: number, solid?: 
   // edge meets the slot at a slant, one side exits sooner than the other; stopping
   // short would leave a lip of material in the mouth. A bridge can also add
   // material past the face's edge, which this covers too.
+  // Where the slot opens onto a shared edge running on along the line, carrying on
+  // would shave the whole edge: only do that when asked to. Otherwise cut only as
+  // far as the other piece reaches across the line there (its bridge at the pinch).
   let run = W * 0.25;
-  if (solid) {
+  const runOut = slotRunOut(ctx, i);
+  if (runOut === 'stop') run = Math.max(run, reachPast(ctx, i, s.e, W, bridges ?? bridgeRings(ctx)));
+  else if (solid) {
     const step = Math.max(t / 16, 1e-4);
     for (const off of [across[0], (across[0] + across[1]) / 2, across[1]]) {
       const ox = -dy * off, oy = dx * off;
@@ -377,7 +447,7 @@ export function buildPiece(ctx: Ctx): Piece {
     const edges = edgeRings(ctx, t, clear), bridges = bridgeRings(ctx);
     const solid = union([close(ctx.p.face), ...bridges, ...edges.add], ctx.cfg.fill === 'open');
     const cuts = [
-      ...ctx.p.contacts.map((_, i) => slotRing(ctx, i, t, clear, solid)).filter((r): r is Ring => !!r),
+      ...ctx.p.contacts.map((_, i) => slotRing(ctx, i, t, clear, solid, bridges)).filter((r): r is Ring => !!r),
       ...notchRings(ctx, t, clear),
       ...mortiseRings(ctx, t, clear),
       ...reliefRings(ctx),

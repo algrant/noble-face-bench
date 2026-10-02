@@ -5,7 +5,7 @@ import { useState } from 'react';
 import { suggestRelief } from '../geom/collisions';
 import { edgeOverlap, sheetSpan } from '../geom/edges';
 import { endText, fmt, partnerNote, repeatNote, slotWidth, verdict } from '../geom/joints';
-import { crossingKind, edgeOrbit, fingerCount, mmPerUnit, needsMortise, slotOf } from '../geom/piece';
+import { crossingKind, edgeOrbit, fingerCount, mmPerUnit, needsMortise, slotOf, slotRunOut } from '../geom/piece';
 import { pieceSVG } from '../geom/svg';
 import { useStore, type Selection } from '../store';
 import { usePiece } from '../usePiece';
@@ -289,7 +289,7 @@ function EdgeEditor({ i }: { i: number }) {
 }
 
 function SlotEditor({ i, len }: { i: number; len: number }) {
-  const { ctx, updateConfig } = usePiece(), { D } = ctx, s = slotOf(ctx, i);
+  const { ctx, updateConfig } = usePiece(), { D } = ctx, s = slotOf(ctx, i), run = slotRunOut(ctx, i);
   if (!s) return null;
   if (s.conflict) return <p className="empty">No consistent slot under this symmetry; this joint is left uncut.</p>;
   return (
@@ -305,6 +305,20 @@ function SlotEditor({ i, len }: { i: number; len: number }) {
           ))}
         </span>
       </div>
+      {run && (
+        <div className="bhead">
+          <span>Past the end</span>
+          <span className="seg" role="group" aria-label="Where the slot meets the edge carrying on past its end">
+            {([['shave', 'Shave the edge'], ['stop', 'Only where needed']] as const).map(([k, label]) => (
+              <button key={k} id={`runOut-${k}`} aria-pressed={run === k}
+                onClick={() => updateConfig(cf => { (cf.slots[s.seed] ||= {}).runOut = k; return cf; })}>{label}</button>
+            ))}
+          </span>
+          <span className="empty">{run === 'shave'
+            ? 'A strip of the edge beyond is cut away, along with any fingers or tabs on it, so the other piece slides straight in.'
+            : 'The edge beyond keeps its full width and joint, cut back only where the other piece’s bridge crosses it; the other piece flexes past to go in.'}</span>
+        </div>
+      )}
       <label htmlFor="split">Split point <output>{fmt((s.e ? 1 - s.u : s.u) * len)} of {fmt(len)} mm cut here</output></label>
       <input type="range" id="split" min="0.05" max="0.95" step="0.01" value={s.u} disabled={s.fixed}
         onChange={e => { const u = +e.target.value; updateConfig(cf => { (cf.slots[s.seed] ||= {}).u = D.srev[i] ? 1 - u : u; return cf; }); }} />
