@@ -34,7 +34,7 @@ test('the open polyhedron is named in the side panel and the tab, and stays in v
 test('crossing filter narrows the list', async ({ page }) => {
   await open(page, 'sC-5.1');
   await page.fill('#xmax', '5');
-  const names = await page.locator('.list .item > span:first-child').allInnerTexts();
+  const names = await page.locator('.list .item > span:not(.xc)').allInnerTexts();
   expect(names.map(n => n.split(/\s/)[0])).toEqual(expect.arrayContaining(['sC-5.1', 'I-2']));
   expect(names.join(' ')).not.toContain('ID-1');
 });
@@ -88,6 +88,7 @@ test('solid 3D view draws the pieces', async ({ page }) => {
 test('choosing fingers for an edge type cuts fingers and updates the checks', async ({ page }) => {
   await open(page, 'C-1');
   await page.click('#s3');
+  await page.click('#exact-middle');   // C-1 opens solved (inside face exact); centre the sheet to get edge overlap
   const status = page.locator('#pieceStatus');
   await expect(status).toContainText('Sharp edges overlap');
   await page.locator('.edge').first().getByRole('button', { name: 'Fingers' }).click();
@@ -140,10 +141,33 @@ test('the address carries every choice, and opening it restores them', async ({ 
 test('check: a one-click fix makes the cube work, and undo puts it back', async ({ page }) => {
   await open(page, 'C-1');
   await page.click('#s3');
+  await page.click('#exact-middle');
   await expect(page.locator('#verdict')).toHaveText('Needs fixes');
   await page.getByRole('button', { name: 'Finger-joint the edges' }).click();
   await expect(page.locator('#verdict')).toHaveText('Works: ready to cut');
   await expect(page.locator('#pieceStatus')).toContainText('Works');
+  await page.click('#undoFix');
+  await expect(page.locator('#verdict')).toHaveText('Needs fixes');
+});
+
+test('catalogue: badges, a works filter, and polyhedra open on their solved design', async ({ page }) => {
+  await open(page, 'C-1');
+  await expect(page.locator('.item.solved').first()).toBeVisible();
+  await page.check('#onlyWorks');
+  const names = await page.locator('.list .item > span:not(.xc)').allInnerTexts();
+  expect(names.join(' ')).toContain('C-1');
+  await page.uncheck('#onlyWorks');
+  await page.click('#s3');
+  await expect(page.locator('#verdict')).toHaveText('Works: ready to cut');
+});
+
+test('make it work: the solver fixes a broken setup, and undo puts it back', async ({ page }) => {
+  await open(page, 'C-1');
+  await page.click('#s3');
+  await page.click('#exact-middle');
+  await expect(page.locator('#verdict')).toHaveText('Needs fixes');
+  await page.click('#makeItWork');
+  await expect(page.locator('#verdict')).toHaveText('Works: ready to cut', { timeout: 20_000 });
   await page.click('#undoFix');
   await expect(page.locator('#verdict')).toHaveText('Needs fixes');
 });

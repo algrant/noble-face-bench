@@ -7,7 +7,7 @@ import { inMP } from '../../viewer/src/geom/math';
 import { edgeOverlap, sheetSpan } from '../../viewer/src/geom/edges';
 import { differenceRegion, grow } from '../../viewer/src/geom/clip';
 import { ringArea } from '../../viewer/src/geom/math';
-import { holeRings, windowRegion, buildPiece, crossingKind, defaultConfig, edgeOrbit, fingerCount, gapsAt, gapsFor, mmPerUnit, slotOf, slotRing, type Ctx } from '../../viewer/src/geom/piece';
+import { holeRings, windowRegion, mortiseRings, needsMortise, buildPiece, crossingKind, defaultConfig, edgeOrbit, fingerCount, gapsAt, gapsFor, mmPerUnit, slotOf, slotRing, type Ctx } from '../../viewer/src/geom/piece';
 import { pieceSVG } from '../../viewer/src/geom/svg';
 import { defaultDesign } from '../../viewer/src/store';
 import type { BridgeStyle, EdgeChoice, ExactSurface, PieceConfig, Poly } from '../../viewer/src/types';
@@ -290,4 +290,57 @@ describe('checks', () => {
     const a = check(fixed({ ...ctxFor('C-1'), sheet: SHEET200 }, 'edges-fingers')).a;
     expect(a.issues.find(i => i.id === 'thin')).toBeUndefined();
   });
+});
+
+describe('mortises', () => {
+  test('a mortise fix joins every crossing that cannot take a halving slot, and clears its collisions', () => {
+    const ctx = { ...ctxFor('tD-1.1'), sheet: SHEET200 };
+    const before = check(ctx);
+    expect(before.metrics.unslotted).toBeGreaterThan(0);
+    const piece = buildPiece(ctx), ch = applyFix(ctx, piece, computeCollisions(ctx, piece), 'mortises');
+    const after = check({ ...ctx, cfg: ch.cfg! });
+    expect(after.metrics.unslotted).toBe(0);
+    expect(after.metrics.clash).toBeLessThan(before.metrics.clash);
+    expect(after.issues.find(i => i.id === 'assembly')?.detail).toMatch(/mortise/);
+  });
+
+  test('the hole ends can be moved: a hole too short for the tenon brings collisions back', () => {
+    const ctx = { ...ctxFor('tD-1.1'), sheet: SHEET200 };
+    const sealed = ctx.p.contacts.map((_, i) => i).filter(i => needsMortise(ctx, i));
+    const reps = [...new Set(sealed.map(i => edgeOrbit(ctx.D, i).rep))];
+    const withHoles = (extra: object) => ({ ...ctx, cfg: { ...ctx.cfg, mortises: Object.fromEntries(reps.map(r => [r, { who: 'rep' as const, ...extra }])) } });
+    const full = withHoles({}), short = withHoles({ from: 0.3, to: 0.7 });
+    const len = (c: Ctx) => mortiseRings(c, 0.03, 0.002).map(r => Math.hypot(r[0][0] - r[1][0], r[0][1] - r[1][1])).reduce((a, b) => a + b, 0);
+    expect(len(short)).toBeLessThan(len(full) * 0.6);
+    expect(check(short).metrics.clash).toBeGreaterThan(check(full).metrics.clash + 50);
+  });
+
+  test('a crossing that is its own partner gets the hole in both pieces; otherwise one side is the tenon', () => {
+    const ctx = { ...ctxFor('tD-1.1'), sheet: SHEET200 };
+    const sealed = ctx.p.contacts.map((_, i) => i).filter(i => needsMortise(ctx, i));
+    const reps = [...new Set(sealed.map(i => edgeOrbit(ctx.D, i).rep))];
+    const all = { ...ctx, cfg: { ...ctx.cfg, mortises: Object.fromEntries(reps.map(r => [r, { who: 'rep' as const }])) } };
+    const holes = mortiseRings(all, 3 / 100, 0.002).length;
+    const expected = sealed.filter(i => { const o = edgeOrbit(ctx.D, i); return o.self || o.isRep; }).length;
+    expect(holes).toBe(expected);
+  });
+});
+
+function check(ctx: Ctx) { const piece = buildPiece(ctx); return assess(ctx, piece, computeCollisions(ctx, piece)); }
+
+test('a chip under 1% of the piece falls out without the piece counting as split', () => {
+  const ctx = { ...ctxFor('C-1'), sheet: SHEET200 }, m = mmPerUnit(SHEET200);
+  const sq = (x: number, y: number, w: number) => [[x, y], [x + w, y], [x + w, y + w], [x, y + w], [x, y]] as [number, number][];
+  const piece = { mp: [[sq(0, 0, 100 / m)], [sq(2, 2, 5 / m)]], t: 3 / m, bbox: [0, 0, 2 + 5 / m, 2 + 5 / m] as [number, number, number, number] };
+  const a = assess(ctx, piece, null);
+  expect(a.metrics.parts).toBe(1);
+  expect(a.issues.find(i => i.id === 'bits')?.title).toMatch(/1 small bit falls out \(25 mm²\)/);
+  const split = assess(ctx, { ...piece, mp: [[sq(0, 0, 100 / m)], [sq(2, 2, 60 / m)]] }, null);
+  expect(split.metrics.parts).toBe(2);
+});
+
+test("a bridge the neighbours' notches cut away is reported (sD-8.1 pinch 2), and a healthy one is not", () => {
+  const bad = check({ ...ctxFor('sD-8.1'), sheet: SHEET200 });
+  expect(bad.issues.find(i => i.id.startsWith('bridge-1'))?.title).toMatch(/Pinch 2's bridge is mostly cut away/);
+  expect(check({ ...ctxFor('sC-5.1'), sheet: SHEET200 }).issues.some(i => i.id.startsWith('bridge-'))).toBe(false);
 });

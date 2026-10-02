@@ -187,6 +187,17 @@ label output.over, .reach.over { color: var(--cut); }
 .issue.warn .dot { background: var(--rim); }
 .issue.bad .dot { background: var(--cut); }
 .issue .row { margin-top: 4px; }
+/* solved catalogue entries: outline thumbnail in a column of its own */
+.item.solved { grid-template-columns: 34px 1fr auto; }
+.item.solved small { grid-column: 2 / -1; }
+.item .thumb { grid-row: 1 / span 2; width: 30px; height: 30px; align-self: center; }
+.item .thumb path { fill: var(--sheet); stroke: var(--sheet-edge); stroke-width: 2; }
+.item[aria-current="true"] .thumb path { fill: var(--panel); stroke: var(--panel); }
+.badge { font: 10px var(--font-mono); padding: 0 5px; border-radius: 99px; margin-right: 6px; border: 1px solid currentColor; }
+.badge.works { color: var(--accent); }
+.badge.flexible { color: var(--score); }
+.badge.fixes { color: var(--muted); }
+.item[aria-current="true"] .badge { color: inherit; }
 .legend { display: grid; gap: 4px; font-size: 12px; color: var(--muted); }
 .legend div { display: flex; gap: 8px; align-items: center; }
 .legend b { display: inline-block; width: 18px; height: 0; border-top: 2px solid; }

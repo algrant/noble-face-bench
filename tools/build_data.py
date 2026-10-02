@@ -299,19 +299,20 @@ def analyse(path):
         for i0, c0 in enumerate(contacts):
             if c0["kind"] != "cross" or seed[i0] is not None:
                 continue
+            # every crossing gets its orbit and direction (a mortise needs them too);
+            # only crossings with a valid halving end get a slot
             e0 = next((e for e in (0, 1) if ok(c0, e)), None)
-            if e0 is None:
-                continue
             todo = [(i0, 0, 0)]
             while todo:
                 i, rev, role = todo.pop()
                 if seed[i] is not None:
-                    if slot[i] != e0 ^ rev ^ role:
+                    if e0 is not None and slot[i] != e0 ^ rev ^ role:
                         conflict.add(i0)
                     if srev[i] != rev:
                         fixed.add(i0)  # the split must map to itself: the midpoint
                     continue
-                seed[i], srev[i], slot[i] = i0, rev, e0 ^ rev ^ role
+                seed[i], srev[i] = i0, rev
+                slot[i] = None if e0 is None else e0 ^ rev ^ role
                 for h in H:
                     if fperm[h][0] == 0:                       # this piece onto itself
                         j, fl = image(i, h)

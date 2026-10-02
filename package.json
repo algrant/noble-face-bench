@@ -15,7 +15,8 @@
     "test": "npm run test:py && npm run test:unit && npm run test:e2e",
     "test:py": ".venv/bin/python -m unittest discover -s tests -p 'test_*.py'",
     "test:unit": "vitest run",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "catalogue": "rolldown tools/catalogue.ts -p node -f esm -o build/catalogue.mjs --silent && node build/catalogue.mjs"
   },
   "dependencies": {
     "@countertype/clipper2-ts": "^1.5.4",

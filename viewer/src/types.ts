@@ -78,6 +78,29 @@ export interface Poly {
   F: number[][];
 }
 
+/**
+ * A mortise on one kind of crossing. from/to are the hole's ends as fractions of
+ * the crossing line, measured from end A of the orbit's seed line (they may run
+ * past 0 and 1); default: the whole crossing plus the allowance at each end.
+ */
+export interface MortiseChoice { who?: 'rep' | 'partner'; from?: number; to?: number }
+
+/** One polyhedron's solved design, from viewer/public/catalogue.json (npm run catalogue). */
+export interface CatalogueEntry {
+  name: string;
+  verdict: 'works' | 'flexible' | 'fixes';
+  design: string;
+  exact: ExactSurface;
+  cfg: PieceConfig;
+  issues: { id: string; severity: string; title: string }[];
+  parts: number;
+  perSheet: number;
+  /** piece outline as an SVG path in a 100 × 100 box */
+  thumb: string;
+  evals: number;
+  ms: number;
+}
+
 /** Which surface of the sheet lies exactly on the polyhedron's planes. */
 export type ExactSurface = 'inside' | 'middle' | 'outside';
 
@@ -128,6 +151,15 @@ export interface PieceConfig {
   edges?: Record<number, EdgeChoice>;
   /** target finger width, mm (default 3 × sheet thickness) */
   fingerWidth?: number;
+  /**
+   * Crossings that can't take a halving slot, joined by a mortise instead: a
+   * closed hole round the whole crossing in one piece, which the other passes
+   * through. Keyed by orbit rep; "who" is the class that gets the hole (both do
+   * when the crossing is its own partner).
+   */
+  mortises?: Record<number, MortiseChoice>;
+  /** extra room round a mortise on every side, mm (default one sheet thickness) */
+  mortiseAllowance?: number;
   /** relief hole radius at each self-crossing point, mm (0 or missing: none) */
   reliefs?: number[];
   /** holes placed by hand: centre in face coordinates (model units), radius in mm */

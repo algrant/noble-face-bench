@@ -23,6 +23,8 @@ npm test           # Python data checks + Vitest geometry tests + Playwright in 
 ```
 
 `npm run data` regenerates `viewer/public/data.json` after changing `tools/build_data.py`.
+`npm run catalogue` solves every polyhedron (verdict, best settings, outline thumbnail) into
+`viewer/public/catalogue.json`; pass names to solve only those, e.g. `npm run catalogue -- C-1 I-2`.
 `npm run build` type-checks and writes a static site to `dist/`.
 The browser tests use your installed Google Chrome (real WebGL), so no browser download is needed.
 
@@ -33,9 +35,11 @@ The browser tests use your installed Google Chrome (real WebGL), so no browser d
 | `tools/build_data.py` | Analyses one face of each polyhedron: contacts (split where the fold between pieces changes), partner lines, symmetry designs, slot orbits, placements. |
 | `tools/symmetry.py` | Point groups: subgroup enumeration, conjugacy, Schoenflies names. |
 | `viewer/src/types.ts` | The shape of `data.json` and of a piece design. |
-| `viewer/src/geom/` | Pure geometry, no DOM: bridges, slots, notches and the cut piece (`piece.ts`), the thickness check (`collisions.ts`), SVG export, joint reasoning. |
+| `viewer/src/geom/` | Pure geometry, no DOM: bridges, slots, notches and the cut piece (`piece.ts`), the thickness check (`collisions.ts`), the verdict and fixes (`assess.ts`), the solver (`solve.ts`), SVG export, joint reasoning. |
 | `viewer/src/store.ts` | App state (zustand); sheet, filters and per-piece designs persist to localStorage. |
 | `viewer/src/components/` | React UI: catalogue, 2D face canvas, solid 3D view (react-three-fiber), inspector cards. |
+| `tools/catalogue.ts` | Solves all polyhedra in parallel worker threads. |
+| `docs/roadmap.md` | Decisions and phases. |
 | `tests/` | `test_data.py` (unittest), `unit/` (Vitest), `e2e/` (Playwright). |
 
 The geometry library is GPL-3.0; it is fetched by `tools/fetch_geometry.sh` rather

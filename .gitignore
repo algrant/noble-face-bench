@@ -9,3 +9,5 @@ playwright-report/
 # fetched (GPL-3.0, see tools/fetch_geometry.sh) and generated files
 third_party/
 viewer/public/data.json
+build/
+viewer/public/catalogue.json

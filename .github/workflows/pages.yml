@@ -1,0 +1,61 @@
+# Build the data and catalogue from the pinned geometry, test, and publish to GitHub Pages.
+name: Build and deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - uses: actions/setup-node@v4
+        with: { node-version: '24', cache: npm }
+      - name: Geometry and data
+        run: |
+          bash tools/fetch_geometry.sh
+          python -m venv .venv
+          .venv/bin/pip install -q -r requirements.txt
+          .venv/bin/python tools/build_data.py
+      - run: npm ci
+      # solving every polyhedron takes a while: reuse it unless the data or the solver changed
+      - uses: actions/cache@v4
+        id: catalogue
+        with:
+          path: viewer/public/catalogue.json
+          key: catalogue-${{ hashFiles('tools/fetch_geometry.sh', 'tools/build_data.py', 'tools/symmetry.py', 'tools/catalogue.ts', 'viewer/src/geom/**', 'viewer/src/types.ts') }}
+      - name: Catalogue (solve every polyhedron)
+        if: steps.catalogue.outputs.cache-hit != 'true'
+        run: npm run catalogue
+      - name: Tests
+        run: |
+          npx playwright install --with-deps chromium
+          npm run test:py
+          npm run test:unit
+          npm run test:e2e
+      - run: npm run build
+      - uses: actions/upload-pages-artifact@v3
+        with: { path: dist }
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

@@ -56,6 +56,10 @@ const oriented = (mp: MultiPolygon): PathsD =>
 export const differenceRegion = (subject: MultiPolygon, region: MultiPolygon): MultiPolygon =>
   region.length ? run(ClipType.Difference, oriented(subject), oriented(region), FillRule.Positive) : subject;
 
+/** The part of a region inside another. */
+export const intersectRegion = (a: MultiPolygon, b: MultiPolygon): MultiPolygon =>
+  a.length && b.length ? run(ClipType.Intersection, oriented(a), oriented(b), FillRule.Positive) : [];
+
 /** A region grown outwards by delta (rounded corners). */
 export function grow(region: MultiPolygon, delta: number): MultiPolygon {
   if (!region.length) return region;

@@ -2,15 +2,15 @@
 // with a fix where one is obvious. "Works" means works with flexible sheet: rigid
 // assembly is reported, not required.
 import type { PieceConfig, Ring, Sheet, Vec3 } from '../types';
-import { differenceRegion, grow } from './clip';
+import { differenceRegion, grow, intersectRegion, union } from './clip';
 import { suggestRelief, type Collisions } from './collisions';
 import { edgeOverlap, sheetSpan } from './edges';
 import { cross, ringArea } from './math';
-import { crossingKind, edgeOrbit, mmPerUnit, slotOf, type Ctx, type Piece } from './piece';
+import { crossingKind, edgeOrbit, filletRing, mmPerUnit, needsMortise, slotOf, type Ctx, type Piece } from './piece';
 
 export type Severity = 'ok' | 'warn' | 'bad';
 export type Verdict = 'works' | 'flexible' | 'fixes';
-export type FixKind = 'bridges' | 'reliefs' | 'edges-trim' | 'edges-fingers' | 'design' | 'diameter';
+export type FixKind = 'bridges' | 'reliefs' | 'edges-trim' | 'edges-fingers' | 'design' | 'diameter' | 'mortises';
 
 export interface Issue {
   id: string;
@@ -22,7 +22,10 @@ export interface Issue {
   marks?: Ring[];
 }
 
-export interface Assessment { verdict: Verdict; issues: Issue[]; perSheet: number; sheets: number }
+/** The measurements behind the verdict, for comparing designs. */
+export interface Metrics { error: boolean; parts: number; clash: number; unslotted: number; edgeWorst: number; pinchCrowd: number; thin: number; perSheet: number; dirs: number }
+
+export interface Assessment { verdict: Verdict; issues: Issue[]; perSheet: number; sheets: number; metrics: Metrics }
 
 /** Default laser bed, mm: 9 × 11 in. */
 export const DEFAULT_BED: [number, number] = [228.6, 279.4];
@@ -49,15 +52,23 @@ export function assess(ctx: Ctx, piece: Piece, coll: Collisions | null): Assessm
 
   if (piece.error) issues.push({ id: 'error', severity: 'bad', title: 'The cut could not be computed', detail: piece.error });
 
-  // one piece
-  if (piece.mp.length > 1) {
+  // One piece. Loose bits under 1% of the piece (or 9 × thickness²) just fall out
+  // on the cutter: report them, but they don't count as the piece falling apart.
+  const partArea = piece.mp.map(poly => (ringArea(poly[0]) - poly.slice(1).reduce((a, h) => a + ringArea(h), 0)) * m * m);
+  const mainArea = Math.max(...partArea), chip = Math.max(0.01 * mainArea, 9 * sheet.thick ** 2);
+  const parts = partArea.filter(a => a >= chip).length, bits = partArea.filter(a => a < chip);
+  if (parts > 1) {
     const unbridged = p.crossings.some((_, k) => crossingKind(ctx.gaps[k]) === 'pinch' && !(cfg.bridges[k] ?? []).some(r => r > 0));
     issues.push({
-      id: 'parts', severity: 'bad', title: `Falls into ${piece.mp.length} parts`,
+      id: 'parts', severity: 'bad', title: `Falls into ${parts} parts`,
       detail: 'The loose parts are shaded red on the piece.',
       fixes: unbridged ? [{ kind: 'bridges', label: 'Bridge every pinch' }] : undefined,
     });
   } else issues.push({ id: 'parts', severity: 'ok', title: 'One piece' });
+  if (bits.length) issues.push({
+    id: 'bits', severity: 'ok', title: `${bits.length} small bit${bits.length > 1 ? 's fall' : ' falls'} out (${Math.round(bits.reduce((s, a) => s + a, 0))} mm²)`,
+    detail: 'Shaded red on the piece; they come away on the cutter.',
+  });
 
   // collisions
   if (coll && coll.clash > 1) {
@@ -69,11 +80,14 @@ export function assess(ctx: Ctx, piece: Piece, coll: Collisions | null): Assessm
     });
   } else if (coll) issues.push({ id: 'clash', severity: 'ok', title: 'No collisions' });
 
-  // crossings that cannot be slotted
-  const unslotted = p.contacts.flatMap((c, i) => (c.kind === 'cross' && (!slotOf(ctx, i) || slotOf(ctx, i)!.conflict) ? [i + 1] : []));
+  // crossings that cannot take a halving slot, and are not mortised either
+  const mortised = (i: number) => !!cfg.mortises?.[edgeOrbit(D, i).rep];
+  const unslotted = p.contacts.flatMap((_, i) => (needsMortise(ctx, i) && !mortised(i) ? [i + 1] : []));
+  const nMortised = p.contacts.filter((_, i) => needsMortise(ctx, i) && mortised(i)).length;
   if (unslotted.length) issues.push({
     id: 'slots', severity: 'warn', title: `${unslotted.length} crossing${unslotted.length > 1 ? 's' : ''} can't be slotted`,
-    detail: `Lines ${unslotted.join(', ')}: the pieces pass through each other there with no way to slide together.`,
+    detail: `Lines ${unslotted.join(', ')}: the pieces pass through each other there with no way to slide together. A mortise (a closed hole one piece passes through) can join them.`,
+    fixes: [{ kind: 'mortises', label: 'Mortise the sealed crossings' }],
   });
 
   // overlap beside shared edges left as plain overlap
@@ -87,6 +101,25 @@ export function assess(ctx: Ctx, piece: Piece, coll: Collisions | null): Assessm
     id: 'edges', severity: 'warn', title: `Sheets overlap up to ${worstEdge.toFixed(1)} mm beside shared edges`,
     detail: 'Neighbouring pieces would hold each other apart there.',
     fixes: [{ kind: 'edges-fingers', label: 'Finger-joint the edges' }, { kind: 'edges-trim', label: 'Trim the edges' }],
+  });
+
+  // A bridge that is mostly cut away: at a point where neighbouring pieces pinch
+  // too, their bridges need the same space, and the notches made for them remove
+  // this one. No reach or relief fixes that; interlocking the bridges would.
+  const face = union([[...p.face, p.face[0]]], cfg.fill === 'open');
+  p.crossings.forEach((_, k) => {
+    (cfg.bridges[k] ?? []).forEach((reach, j) => {
+      const ring = reach > 0 ? filletRing(ctx, k, j, reach) : null;
+      if (!ring) return;
+      const own = differenceRegion(union([ring]), face), ownArea = own.reduce((s, poly) => s + ringArea(poly[0]), 0);
+      if (ownArea * m * m < 4) return;
+      const kept = intersectRegion(own, piece.mp).reduce((s, poly) => s + ringArea(poly[0]) - poly.slice(1).reduce((a, h) => a + ringArea(h), 0), 0);
+      if (kept / ownArea < 0.5) issues.push({
+        // only a problem if the piece comes apart without it
+        id: `bridge-${k}-${j}`, severity: parts > 1 ? 'warn' : 'ok', title: `Pinch ${k + 1}'s bridge is mostly cut away (${Math.round((100 * kept) / ownArea)}% left)`,
+        detail: 'The neighbouring pieces pinch at the same point and their bridges need the same space, so the notches made for them remove this one. Try the other gap; if both are taken, this pinch cannot be bridged with identical pieces yet.',
+      });
+    });
   });
 
   // crowding right at the pinches (the polyhedron's own vertices always crowd a little: not counted)
@@ -136,15 +169,22 @@ export function assess(ctx: Ctx, piece: Piece, coll: Collisions | null): Assessm
     const u = d.map(x => x / L) as Vec3;
     if (!dirs.some(q => Math.abs(q[0] * u[0] + q[1] * u[1] + q[2] * u[2]) > Math.cos(Math.PI / 180))) dirs.push(u);
   });
-  if (dirs.length > 1) issues.push({
+  if (dirs.length > 1 || nMortised) issues.push({
     id: 'assembly', severity: 'warn', title: 'Needs flexible sheet to assemble',
-    detail: `Each piece slides onto its neighbours along ${dirs.length} different lines, so the last pieces must flex (or be glued) to go in.`,
+    detail: [
+      dirs.length > 1 ? `Each piece slides onto its neighbours along ${dirs.length} different lines, so the last pieces must flex (or be glued) to go in.` : '',
+      nMortised ? `${nMortised} crossing${nMortised > 1 ? 's are' : ' is'} joined by mortises: angle or flex the other piece through the hole.` : '',
+    ].filter(Boolean).join(' '),
   });
   else if (dirs.length === 1) issues.push({ id: 'assembly', severity: 'ok', title: 'Slides together rigidly' });
 
   const blocking = issues.some(i => i.severity === 'bad' || (i.severity === 'warn' && i.id !== 'assembly'));
   const verdict: Verdict = blocking ? 'fixes' : issues.some(i => i.id === 'assembly' && i.severity === 'warn') ? 'flexible' : 'works';
-  return { verdict, issues, perSheet, sheets };
+  const metrics: Metrics = {
+    error: !!piece.error, parts, clash: coll?.clash ?? 0, unslotted: unslotted.length,
+    edgeWorst: worstEdge, pinchCrowd, thin: thin.length, perSheet, dirs: dirs.length,
+  };
+  return { verdict, issues, perSheet, sheets, metrics };
 }
 
 /** What a fix changes: the piece design, the sheet, or the symmetry design. */
@@ -171,6 +211,10 @@ export function applyFix(ctx: Ctx, piece: Piece, coll: Collisions | null, kind: 
     }
     case 'design':
       return { design: p.designs.findIndex(d => !d.clashes && !d.slotConflicts) };
+    case 'mortises':
+      next.mortises = { ...(cfg.mortises ?? {}) };
+      p.contacts.forEach((_, i) => { if (needsMortise(ctx, i)) next.mortises![edgeOrbit(D, i).rep] ??= { who: 'rep' }; });
+      return { cfg: next };
     case 'diameter': {
       // the piece scales with the model, so shrink the model by the factor that just fits one piece
       const fit = bedFit(piece, mmPerUnit(ctx.sheet), ctx.sheet.bed ?? DEFAULT_BED);

@@ -53,10 +53,14 @@ export function suggestRelief(ctx: Ctx, coll: Collisions, k: number): number {
   return Math.ceil(r * 2) / 2;   // round up to 0.5 mm
 }
 
-export function computeCollisions(ctx: Ctx, pc: Piece): Collisions {
+/**
+ * resolution: samples across the piece (150 for display; a search can use fewer).
+ * free: also work out how far each bridge could reach (skipped in a search).
+ */
+export function computeCollisions(ctx: Ctx, pc: Piece, opts: { resolution?: number; free?: boolean } = {}): Collisions {
   const { p, D } = ctx, { c, u, v, n } = p.frame, t = pc.t, [x0, y0, x1, y1] = pc.bbox, m = mmPerUnit(ctx.sheet);
   const [zlo, zhi] = sheetSpan(ctx.sheet.exact ?? 'middle', t);
-  const step = Math.max(x1 - x0, y1 - y0) / 150;
+  const step = Math.max(x1 - x0, y1 - y0) / (opts.resolution ?? 150);
   const others = D.place.map((R, g) => (g ? { g, R, cg: mul(R, c), ng: mul(R, n) } : null)).filter(o => !!o);
   // Two sheets meeting at a shared edge overlap beside it, by an amount set by the
   // angle between them and where each sheet sits on its plane: measured exactly in
@@ -103,7 +107,7 @@ export function computeCollisions(ctx: Ctx, pc: Piece): Collisions {
   // How far each gap's bridge can reach before it runs into another piece: sample
   // the largest bridge; a point at distance r along a ray whose bridge boundary is
   // at R is first covered at reach r / R. Hits beside a shared edge are handled by notches.
-  const free = p.crossings.map((X, k) => ctx.gaps[k].map((g, j) => {
+  const free = opts.free === false ? p.crossings.map((_, k) => ctx.gaps[k].map(() => 1)) : p.crossings.map((X, k) => ctx.gaps[k].map((g, j) => {
     const ring = filletRing(ctx, k, j, 1);
     if (!ring) return 1;
     let lim = 1;

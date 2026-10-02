@@ -186,14 +186,9 @@ export function slotRing(ctx: Ctx, i: number, t: number, clear: number, solid?: 
   // height z in this sheet, a point d across the line is inside the other sheet
   // when zlo <= d·delta + z·gamma <= zhi; the slot spans every such d. Centred
   // sheets give the familiar width t·cot(θ/2), symmetric about the line.
-  const lf = lineFrame(ctx, c.g);
-  if (!lf) return null;
-  const [zlo, zhi] = sheetSpan(ctx.sheet.exact ?? 'middle', t);
-  const ds = [zlo, zhi].flatMap(z => [zlo - clear, zhi + clear].map(b => (b - z * lf.gamma) / lf.delta));
-  // across-line unit vector consistent with the slot direction
-  const nx0 = -dy, ny0 = dx, sgn = nx0 * lf.w2[0] + ny0 * lf.w2[1] >= 0 ? 1 : -1;
-  const dlo = Math.min(...ds) * sgn, dhi = Math.max(...ds) * sgn;
-  const across = [Math.min(dlo, dhi), Math.max(dlo, dhi)], W = across[1] - across[0];
+  const across = crossBand(ctx, c.g, [dx, dy], t, clear);
+  if (!across) return null;
+  const W = across[1] - across[0];
   // Carry the slot on until both of its sides have left the outline. Where the
   // edge meets the slot at a slant, one side exits sooner than the other; stopping
   // short would leave a lip of material in the mouth. A bridge can also add
@@ -215,6 +210,59 @@ export function slotRing(ctx: Ctx, i: number, t: number, clear: number, solid?: 
   const f: Vec2 = [E[0] - dx * ext, E[1] - dy * ext], to: Vec2 = [P[0] + dx * clear / 2, P[1] + dy * clear / 2];
   const at = (q: Vec2, off: number): Vec2 => [q[0] - dy * off, q[1] + dx * off];
   return [at(f, across[1]), at(to, across[1]), at(to, across[0]), at(f, across[0]), at(f, across[1])];
+}
+
+/**
+ * Where the other sheet passes through this one across a crossing line, as
+ * offsets either side of the line (perpendicular to dir, model units). At height z
+ * in this sheet, a point d across the line is inside the other sheet when
+ * zlo <= d·delta + z·gamma <= zhi; the band spans every such d. Centred sheets give
+ * the familiar width t·cot(θ/2), symmetric about the line.
+ */
+export function crossBand(ctx: Ctx, g: number, dir: Vec2, t: number, clear: number): [number, number] | null {
+  const lf = lineFrame(ctx, g);
+  if (!lf) return null;
+  const [zlo, zhi] = sheetSpan(ctx.sheet.exact ?? 'middle', t);
+  const ds = [zlo, zhi].flatMap(z => [zlo - clear, zhi + clear].map(b => (b - z * lf.gamma) / lf.delta));
+  const sgn = -dir[1] * lf.w2[0] + dir[0] * lf.w2[1] >= 0 ? 1 : -1;
+  const lo = Math.min(...ds) * sgn, hi = Math.max(...ds) * sgn;
+  return [Math.min(lo, hi), Math.max(lo, hi)];
+}
+
+/** Crossings that can't take a halving slot: the ones a mortise can join. */
+export const needsMortise = (ctx: Ctx, i: number) => {
+  const c = ctx.p.contacts[i];
+  if (c.kind !== 'cross') return false;
+  const s = slotOf(ctx, i);
+  return !s || s.conflict;
+};
+
+/**
+ * Mortises: a closed hole round the whole crossing, with an allowance on every
+ * side so the other piece can be angled through. One class of the orbit gets the
+ * hole and the other stays whole as the tenon; a crossing that is its own partner
+ * gets the hole in both pieces.
+ */
+export function mortiseRings(ctx: Ctx, t: number, clear: number): Ring[] {
+  const { p, D, cfg } = ctx, m = mmPerUnit(ctx.sheet), allow = (cfg.mortiseAllowance ?? ctx.sheet.thick) / m, out: Ring[] = [];
+  p.contacts.forEach((c, i) => {
+    if (!needsMortise(ctx, i)) return;
+    const orbit = edgeOrbit(D, i), choice = cfg.mortises?.[orbit.rep];
+    if (!choice) return;
+    const hole = orbit.self || ((choice.who ?? 'rep') === 'rep' ? orbit.isRep : !orbit.isRep);
+    if (!hole) return;
+    const L = Math.hypot(c.b[0] - c.a[0], c.b[1] - c.a[1]);
+    if (L < 1e-9) return;
+    const e: Vec2 = [(c.b[0] - c.a[0]) / L, (c.b[1] - c.a[1]) / L], band = crossBand(ctx, c.g, e, t, clear);
+    if (!band) return;
+    const at = (s: number, d: number): Vec2 => [c.a[0] + e[0] * s - e[1] * d, c.a[1] + e[1] * s + e[0] * d];
+    // the hole's ends, chosen on the orbit's seed line; copies running the other way flip them
+    let u0 = choice.from ?? -allow / L, u1 = choice.to ?? 1 + allow / L;
+    if (D.srev[i]) [u0, u1] = [1 - u1, 1 - u0];
+    const [lo, hi] = [band[0] - allow / 2, band[1] + allow / 2], [s0, s1] = [Math.min(u0, u1) * L, Math.max(u0, u1) * L];
+    out.push([at(s0, lo), at(s1, lo), at(s1, hi), at(s0, hi), at(s0, lo)]);
+  });
+  return out;
 }
 
 /** Placement of copy g: the identity for the canonical piece. */
@@ -331,6 +379,7 @@ export function buildPiece(ctx: Ctx): Piece {
     const cuts = [
       ...ctx.p.contacts.map((_, i) => slotRing(ctx, i, t, clear, solid)).filter((r): r is Ring => !!r),
       ...notchRings(ctx, t, clear),
+      ...mortiseRings(ctx, t, clear),
       ...reliefRings(ctx),
     ];
     mp = difference(solid, cuts);

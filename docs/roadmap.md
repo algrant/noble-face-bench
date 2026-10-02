@@ -20,11 +20,11 @@ of identical laser-cut pieces that go together.
 
 ## Phases
 
-1. **Checks.** One `assess(design)` giving a verdict (Works / Works with
+1. ✅ **Checks.** One `assess(design)` giving a verdict (Works / Works with
    flexible sheet / Needs fixes / Not buildable) and plain-language issues, each
    with a fix where one is obvious: one piece, collisions, slots, edge overlap,
    pinch crowding, thinnest feature, fit on the bed, assembly directions.
-2. **Solver and catalogue.** Search symmetry, exact surface, bridges, reliefs
+2. ✅ **Solver and catalogue** (gallery front door still to come with the wizard). Search symmetry, exact surface, bridges, reliefs
    and edge presets for the best design; precompute verdicts, best settings and
    thumbnails for all 148 into `catalogue.json` in CI; gallery front door with
    badges and filters.

@@ -2,16 +2,18 @@
 // per-piece designs, last polyhedron and step) persist to localStorage.
 import { create } from 'zustand';
 import { createJSONStorage, persist, type StateStorage } from 'zustand/middleware';
-import type { PieceConfig, Poly, Sheet } from './types';
+import type { CatalogueEntry, PieceConfig, Poly, Sheet } from './types';
 import { decodeLink, type LinkState } from './urlState';
 
 export type Stage = 0 | 1 | 2 | 3 | 4;
 export type SolidShow = 'all' | 'touch' | 'hit';
 
-export interface Filter { q: string; onlyX: boolean; xmin: string; xmax: string; sortX: boolean }
+export interface Filter { q: string; onlyX: boolean; xmin: string; xmax: string; sortX: boolean; works?: boolean }
 
 interface State {
   data: Poly[];
+  /** solved designs by polyhedron name (empty until catalogue.json loads) */
+  catalogue: Record<string, CatalogueEntry>;
   name: string;
   design: number;
   stage: Stage;
@@ -24,6 +26,9 @@ interface State {
   solid: { on: boolean; show: SolidShow; xray: boolean };
 
   setData(data: Poly[]): void;
+  setCatalogue(entries: CatalogueEntry[]): void;
+  /** start a polyhedron from its solved design, unless a design of its own is saved */
+  useSolved(name: string, force?: boolean): void;
   /** apply a link: polyhedron, design, step, sheet, view and the piece design */
   applyLink(link: LinkState): void;
   select(name: string): void;
@@ -44,6 +49,9 @@ const safeStorage: StateStorage = {
   removeItem: k => { try { localStorage.removeItem(k); } catch { /* ignore */ } },
 };
 
+/** Whether the page was opened from a full design link: decided once, before the app rewrites the address. */
+const openedFromLink = typeof location !== 'undefined' && !!decodeLink(location.hash).full;
+
 /** Default design: the largest group without slot clashes. */
 export const defaultDesign = (p: Poly) => Math.max(0, p.designs.findIndex(D => !D.clashes));
 
@@ -51,6 +59,7 @@ export const useStore = create<State>()(
   persist(
     (set, get) => ({
       data: [],
+      catalogue: {},
       name: 'sC-5.1',
       design: 0,
       stage: 0,
@@ -81,10 +90,25 @@ export const useStore = create<State>()(
         else if (link.full) { const { [key]: _, ...rest } = get().configs; patch.configs = rest; }
         set(patch);
       },
+      setCatalogue: entries => {
+        set({ catalogue: Object.fromEntries(entries.map(e => [e.name, e])) });
+        const { name } = get();
+        if (!openedFromLink) get().useSolved(name);
+      },
+      useSolved: (name, force = false) => {
+        const p = get().data.find(q => q.name === name), e = get().catalogue[name];
+        if (!p || !e) return;
+        const design = p.designs.findIndex(D => D.name === e.design);
+        if (design < 0) return;
+        const key = `${name}.${e.design}`, own = Object.keys(get().configs).some(k => k.startsWith(name + '.'));
+        if (own && !force) return;
+        set({ design, configs: { ...get().configs, [key]: structuredClone(e.cfg) }, sheet: { ...get().sheet, exact: e.exact } });
+      },
       select: name => {
         const p = get().data.find(q => q.name === name);
         if (!p) return;
         set({ name, design: defaultDesign(p), hover: -1, pin: -1 });
+        get().useSolved(name);
       },
       setDesign: design => set({ design, hover: -1, pin: -1 }),
       setStage: stage => set({ stage }),

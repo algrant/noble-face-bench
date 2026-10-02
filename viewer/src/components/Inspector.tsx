@@ -1,13 +1,13 @@
 import { useEffect, useState } from 'react';
 import { endText, fmt, partnerNote, pieceSymText, repeatNote, slotWidth, verdict } from '../geom/joints';
 import { edgeOverlap, sheetSpan } from '../geom/edges';
-import { crossingKind, edgeOrbit, fingerCount, gapsFor, mmPerUnit, slotOf } from '../geom/piece';
+import { crossingKind, edgeOrbit, fingerCount, gapsFor, mmPerUnit, needsMortise, slotOf } from '../geom/piece';
 import { applyFix, DEFAULT_BED, type FixKind, type Verdict } from '../geom/assess';
 import { suggestRelief } from '../geom/collisions';
 import { pieceSVG } from '../geom/svg';
 import { useStore } from '../store';
 import { usePiece } from '../usePiece';
-import type { BridgeStyle, EdgeChoice, ExactSurface, FaceFill } from '../types';
+import type { BridgeStyle, EdgeChoice, ExactSurface, FaceFill, MortiseChoice, PieceConfig as PieceConfigT, Sheet } from '../types';
 
 /** Which polyhedron is open, so it is always visible whatever the list is scrolled to. */
 export function PolyTitle() {
@@ -167,6 +167,7 @@ export function PieceCard() {
         ))}
       </div>
       <EdgeControls />
+      <MortiseControls />
       <label className="field" htmlFor="clear">Slot clearance, mm
         <input id="clear" type="number" min="0" step="0.05" value={cfg.clear} onChange={e => { const v = +e.target.value || 0; updateConfig(c => ({ ...c, clear: v })); }} />
       </label>
@@ -428,10 +429,27 @@ export function CheckCard() {
   const setConfig = useStore(s => s.setConfig), setSheet = useStore(s => s.setSheet), setDesign = useStore(s => s.setDesign);
   const configs = useStore(s => s.configs), sheet = useStore(s => s.sheet), design = useStore(s => s.design);
   const [undo, setUndo] = useState<{ key: string; cfg: (typeof configs)[string] | undefined; sheet: typeof sheet; design: number; before: Verdict; label: string } | null>(null);
+  const [searching, setSearching] = useState<number | null>(null);
+  const solved = useStore(s => s.catalogue[ctx.p.name]), useSolved = useStore(s => s.useSolved);
   if (!assessment) return <section className="card" id="checkCard"><h2>Check</h2><p className="empty">Checking…</p></section>;
-  const v = VERDICT[assessment.verdict], worse = undo && undo.key === configKey && RANK[assessment.verdict] > RANK[undo.before];
+  const remember = (label: string) => setUndo({ key: configKey, cfg: configs[configKey], sheet, design, before: assessment.verdict, label });
+  // search the design choices in a worker, then apply the best one found
+  const makeItWork = () => {
+    const worker = new Worker(new URL('../solveWorker.ts', import.meta.url), { type: 'module' });
+    setSearching(0);
+    worker.onmessage = (e: MessageEvent<{ progress?: number; done?: { design: number; exact: Sheet['exact']; cfg: PieceConfigT } }>) => {
+      if (e.data.progress != null) { setSearching(e.data.progress); return; }
+      const d = e.data.done!;
+      worker.terminate(); setSearching(null);
+      remember('Make it work');
+      const D = ctx.p.designs[d.design];
+      setDesign(d.design); setSheet({ exact: d.exact }); setConfig(`${ctx.p.name}.${D.name}`, d.cfg);
+    };
+    worker.postMessage({ p: ctx.p, sheet });
+  };
+  const v = VERDICT[assessment.verdict], worse = undo && undo.key.split('.')[0] === ctx.p.name && RANK[assessment.verdict] > RANK[undo.before];
   const fix = (kind: FixKind, label: string) => {
-    setUndo({ key: configKey, cfg: configs[configKey], sheet, design, before: assessment.verdict, label });
+    remember(label);
     const ch = applyFix(ctx, piece, coll, kind);
     if (ch.design != null && ch.design >= 0) setDesign(ch.design);
     if (ch.cfg) setConfig(configKey, ch.cfg);
@@ -440,8 +458,9 @@ export function CheckCard() {
   const revert = () => {
     if (!undo) return;
     setDesign(undo.design); setSheet(undo.sheet);
-    const st = useStore.getState();
-    const { [undo.key]: _, ...rest } = st.configs;
+    // drop any design saved for this polyhedron since, then restore the one we had
+    const rest = Object.fromEntries(Object.entries(useStore.getState().configs).filter(([k]) => !k.startsWith(ctx.p.name + '.') || k === undo.key));
+    delete rest[undo.key];
     useStore.setState({ configs: undo.cfg ? { ...rest, [undo.key]: undo.cfg } : rest });
     setUndo(null);
   };
@@ -449,7 +468,19 @@ export function CheckCard() {
     <section className="card" id="checkCard">
       <h2>Check</h2>
       <div className={`verdict ${v.tone}`} id="verdict">{v.text}</div>
-      {undo && undo.key === configKey && (
+      {assessment.verdict !== 'works' && (
+        <div className="row">
+          <button className="ghost" id="makeItWork" disabled={searching != null} onClick={makeItWork}>
+            {searching != null ? `Searching… ${searching} tried` : 'Make it work'}
+          </button>
+          {solved && RANK[solved.verdict] < RANK[assessment.verdict] && (
+            <button className="ghost" id="useSolved" onClick={() => { remember('Use the solved design'); useSolved(ctx.p.name, true); }}>
+              Use the solved design ({solved.verdict === 'works' ? 'works' : 'flexible sheet'})
+            </button>
+          )}
+        </div>
+      )}
+      {undo && undo.key.split('.')[0] === ctx.p.name && (
         <div className="row">
           <span className="empty">{worse ? `“${undo.label}” made it worse.` : `Applied “${undo.label}”.`}</span>
           <button className="ghost" id="undoFix" onClick={revert}>Undo</button>
@@ -468,5 +499,68 @@ export function CheckCard() {
         ))}
       </ul>
     </section>
+  );
+}
+
+/** Crossings with no halving slot: join them with a mortise one piece passes through. */
+function MortiseControls() {
+  const { ctx, updateConfig } = usePiece(), { p, D, cfg, sheet } = ctx;
+  const setHover = useStore(s => s.setHover);
+  const orbits = new Map<number, { rep: number; self: boolean; lines: number[]; repLines: number[] }>();
+  p.contacts.forEach((_, i) => {
+    if (!needsMortise(ctx, i)) return;
+    const o = edgeOrbit(D, i), row = orbits.get(o.rep) ?? { rep: o.rep, self: o.self, lines: [], repLines: [] };
+    row.lines.push(i);
+    if (o.isRep) row.repLines.push(i);
+    orbits.set(o.rep, row);
+  });
+  if (!orbits.size) return null;
+  const list = (ls: number[]) => ls.map(i => i + 1).join(', ');
+  const set = (rep: number, ch: MortiseChoice | null) =>
+    updateConfig(c => { const mortises = { ...(c.mortises ?? {}) }; if (ch) mortises[rep] = { ...mortises[rep], ...ch }; else delete mortises[rep]; return { ...c, mortises }; });
+  const m = mmPerUnit(sheet), allowMm = cfg.mortiseAllowance ?? sheet.thick;
+  return (
+    <div className="edges">
+      <div className="bhead"><b>Crossings without a slot</b>
+        <label className="inline" htmlFor="mortiseAllowance">mortise allowance, mm
+          <input id="mortiseAllowance" type="number" min="0" step="0.5" value={cfg.mortiseAllowance ?? sheet.thick}
+            onChange={e => { const v = Math.max(0, +e.target.value || 0); updateConfig(c => ({ ...c, mortiseAllowance: v })); }} />
+        </label>
+      </div>
+      {[...orbits.values()].map(o => {
+        const ch = cfg.mortises?.[o.rep], others = o.lines.filter(i => !o.repLines.includes(i));
+        return (
+          <div className="edge" key={o.rep} onMouseEnter={() => setHover(o.lines[0])} onMouseLeave={() => setHover(-1)}>
+            <div className="bhead"><span>Lines {list(o.lines)}</span><span className="empty">sealed inside both pieces</span></div>
+            <span className="seg" role="group" aria-label={`Mortise for lines ${list(o.lines)}`}>
+              <button id={`mortise-${o.rep}-off`} aria-pressed={!ch} onClick={() => set(o.rep, null)}>No mortise</button>
+              {o.self
+                ? <button id={`mortise-${o.rep}-on`} aria-pressed={!!ch} onClick={() => set(o.rep, { who: 'rep' })}>Mortise both</button>
+                : (['rep', 'partner'] as const).map(w => (
+                  <button key={w} id={`mortise-${o.rep}-${w}`} aria-pressed={ch?.who === w || (w === 'rep' && !!ch && !ch.who)} onClick={() => set(o.rep, { who: w })}>
+                    hole in {list(w === 'rep' ? o.repLines : others)}
+                  </button>
+                ))}
+            </span>
+            {ch && (() => {
+              // the hole's ends along the seed line, from its end A
+              const seed = D.seed[o.lines[0]] ?? o.lines[0], c = p.contacts[seed], L = Math.hypot(c.b[0] - c.a[0], c.b[1] - c.a[1]);
+              const from = ch.from ?? -allowMm / (L * m), to = ch.to ?? 1 + allowMm / (L * m);
+              return (
+                <>
+                  <div className="range2">
+                    <input type="range" id={`mortise-${o.rep}-from`} aria-label="Hole starts" min="-0.5" max="1.5" step="0.01" value={from}
+                      onChange={e => set(o.rep, { from: Math.min(+e.target.value, to - 0.02) })} />
+                    <input type="range" id={`mortise-${o.rep}-to`} aria-label="Hole ends" min="-0.5" max="1.5" step="0.01" value={to}
+                      onChange={e => set(o.rep, { to: Math.max(+e.target.value, from + 0.02) })} />
+                  </div>
+                  <output className="reach">hole from {fmt(from * L * m)} to {fmt(to * L * m)} mm along a {fmt(L * m)} mm crossing (from end A of line {seed + 1})</output>
+                </>
+              );
+            })()}
+          </div>
+        );
+      })}
+    </div>
   );
 }

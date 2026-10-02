@@ -10,18 +10,20 @@ export const nCross = (p: Poly) => {
 };
 
 export function Catalogue() {
-  const data = useStore(s => s.data), name = useStore(s => s.name), select = useStore(s => s.select);
+  const data = useStore(s => s.data), name = useStore(s => s.name), select = useStore(s => s.select), cat = useStore(s => s.catalogue);
   const f = useStore(s => s.filter), setFilter = useStore(s => s.setFilter);
   const shown = useMemo(() => {
     const q = f.q.trim().toLowerCase(), lo = f.xmin === '' ? 0 : +f.xmin, hi = f.xmax === '' ? Infinity : +f.xmax;
     const list = data.filter(p => {
       if (q && !`${p.name} ${p.sides} sides ${p.family}`.toLowerCase().includes(q)) return false;
       if (f.onlyX && !p.crossings.length) return false;
+      if (f.works && !(cat[p.name] && cat[p.name].verdict !== 'fixes')) return false;
       return nCross(p) >= lo && nCross(p) <= hi;
     });
     if (f.sortX) list.sort((a, b) => nCross(a) - nCross(b) || a.nfaces - b.nfaces);
     return list;
-  }, [data, f]);
+  }, [data, f, cat]);
+  const working = Object.values(cat).filter(e => e.verdict !== 'fixes').length;
 
   // keep the open polyhedron in view, e.g. when the page reopens on it
   const listRef = useRef<HTMLDivElement>(null);
@@ -33,6 +35,7 @@ export function Catalogue() {
   return (
     <aside className="rail">
       <input type="search" id="q" placeholder="Filter, e.g. tI-2 or 6 sides" aria-label="Filter polyhedra" value={f.q} onChange={e => setFilter({ q: e.target.value })} />
+      {working > 0 && <label className="chk"><input type="checkbox" id="onlyWorks" checked={!!f.works} onChange={e => setFilter({ works: e.target.checked })} /> Only ones that work ({working})</label>}
       <label className="chk"><input type="checkbox" id="onlyX" checked={f.onlyX} onChange={e => setFilter({ onlyX: e.target.checked })} /> Self-intersecting faces only</label>
       <fieldset className="range">
         <legend>Crossing lines per piece</legend>
@@ -50,10 +53,14 @@ export function Catalogue() {
           return (
             <div key={p.name} role="presentation">
               {showHead && <div className="fam">{head}</div>}
-              <button className="item" role="listitem" aria-current={p.name === name} onClick={() => select(p.name)}>
+              <button className={`item${cat[p.name] ? ' solved' : ''}`} role="listitem" aria-current={p.name === name} onClick={() => select(p.name)}>
+                {cat[p.name] && <svg className="thumb" viewBox="0 0 100 100" aria-hidden="true"><path d={cat[p.name].thumb} fillRule="evenodd" /></svg>}
                 <span>{p.name}{p.crossings.length > 0 && <> <span className="x" title="self-intersecting face">✕</span></>}</span>
                 <span className="xc" title="crossing lines on each piece">{nCross(p)}</span>
-                <small>{p.sides}-gon ×{p.nfaces}</small>
+                <small>
+                  {cat[p.name] && <span className={`badge ${cat[p.name].verdict}`}>{cat[p.name].verdict === 'works' ? 'works' : cat[p.name].verdict === 'flexible' ? 'flexible sheet' : 'needs work'}</span>}
+                  {p.sides}-gon ×{p.nfaces}
+                </small>
               </button>
             </div>
           );

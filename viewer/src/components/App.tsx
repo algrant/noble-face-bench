@@ -10,14 +10,18 @@ import { MiniView } from './Solid';
 import { StageArea } from './StageArea';
 
 export function App() {
-  const setData = useStore(s => s.setData), applyLink = useStore(s => s.applyLink);
+  const setData = useStore(s => s.setData), applyLink = useStore(s => s.applyLink), setCatalogue = useStore(s => s.setCatalogue);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => {
     fetch(`${import.meta.env.BASE_URL}data.json`)
       .then(r => { if (!r.ok) throw new Error(`data.json: ${r.status}`); return r.json() as Promise<Poly[]>; })
-      .then(setData)
+      .then(data => {
+        setData(data);
+        // solved designs are optional: without them the catalogue just has no badges
+        fetch(`${import.meta.env.BASE_URL}catalogue.json`).then(r => (r.ok ? r.json() : null)).then(c => c && setCatalogue(c.entries)).catch(() => {});
+      })
       .catch(() => setError('The polyhedron data did not load. Run `npm run data` to generate viewer/public/data.json, then reload.'));
-  }, [setData]);
+  }, [setData, setCatalogue]);
   // a pasted or followed link applies its choices
   useEffect(() => {
     const onHash = () => applyLink(decodeLink(location.hash));
@@ -49,9 +53,10 @@ function Bench({ p }: { p: Poly }) {
         <aside className="side">
           {/* what you are working on first: the name, then the step's own controls */}
           <PolyTitle />
-          {stage >= 3 && <CheckCard />}
           {stage === 3 && <PieceCard />}
           {stage === 4 && <DecorateCard />}
+          {/* below the step's own controls, so its changing length never moves them; the verdict also shows over the canvas */}
+          {stage >= 3 && <CheckCard />}
           {stage < 4 && <SelectionCard />}
           <DesignList />
           <section className="card">
